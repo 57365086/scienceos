@@ -1,0 +1,26 @@
+{
+  "name": "scienceos",
+  "version": "0.1.0",
+  "description": "ScienceOS - Universal Interdisciplinary Science Learning Operating System (runnable MVP)",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "dev": "tsx watch src/server.ts",
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/server.js",
+    "test": "node --test dist/test/",
+    "seed": "tsx src/scripts/seed.ts"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "dependencies": {
+    "express": "^5.3.0"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.6",
+    "@types/node": "^26.6.11",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  }
+}
