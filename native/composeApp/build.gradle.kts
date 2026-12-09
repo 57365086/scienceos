@@ -93,7 +93,7 @@ compose.desktop {
     application {
         mainClass = "scienceos.MainKt"
         nativeDistributions {
-            targetFormats(TargetFormat.Msi, TargetFormat.Dmg, TargetFormat.Deb)
+            targetFormats(TargetFormat.Exe, TargetFormat.Msi, TargetFormat.Dmg, TargetFormat.Deb)
             packageName = "ScienceOS"
             packageVersion = "1.0.0"
         }
