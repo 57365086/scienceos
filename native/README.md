@@ -35,14 +35,18 @@ cd native
   如需产出分发目录/安装包，请将 `native/` 复制到纯 ASCII 路径（如 `C:\ScienceOS\native`）后执行
   `gradle :composeApp:createDistributable`。日常运行用 `gradle :composeApp:run` 即可。
 
-## Android 目标（未构建，如实）
+## Android 目标 —— 已构建 APK ✅
 
-`androidTarget()` 需要 Android SDK（AGP + SDK 平台），本机未安装。安装后：
+Android SDK 已便携安装到 `~/.scienceos/tools/android-sdk`（platforms;android-34 + build-tools;34.0.0，
+许可证已接受）。`composeApp` 已启用 `androidTarget()`，Android 端复用共享 UI（`App()`）+ `AndroidScienceOsApi`
+（HttpURLConnection 直连后端，模拟器用 `http://10.0.2.2:4173`，真机改为宿主机局域网 IP）。
 
-1. 安装 Android SDK 并设置 `ANDROID_HOME`。
-2. 在 `composeApp/build.gradle.kts` 取消注释 `androidTarget { ... }`。
-3. 在 `commonMain` 之外为 Android 提供网络引擎实现（Ktor OkHttp / Android 引擎）。
-4. `gradle :composeApp:assembleDebug`。
+```bash
+# 构建（在纯 ASCII 路径，避免 AAPT2 非 ASCII 路径问题）
+$env:ANDROID_HOME="$env:USERPROFILE\.scienceos\tools\android-sdk"
+$env:JAVA_HOME="$env:USERPROFILE\.scienceos\tools\jdk"
+& "$env:USERPROFILE\.scienceos\tools\gradle\bin\gradle.bat" :composeApp:assembleDebug
+# 产物：composeApp/build/outputs/apk/debug/composeApp-debug.apk
+```
 
-> 说明：本机网络无法访问 github.com，但 Gradle 依赖仓库使用 `mavenCentral()` / `google()`，
-> 由 Gradle 自行解析（与 GitHub 无关）；工具链已改用 Microsoft/Amazon 等可达源安装。
+> 说明：本机无 Android 模拟器/真机，APK **已成功构建但未在设备上运行验证**。
