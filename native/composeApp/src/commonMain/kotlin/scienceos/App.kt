@@ -93,7 +93,7 @@ fun App(api: ScienceOsApi) {
 }
 
 @Composable
-fun MainApp(api: ScienceOsApi, focusApi: FocusApi, reviewApi: ReviewApi) {
+fun MainApp(api: ScienceOsApi, focusApi: FocusApi, reviewApi: ReviewApi, graphApi: GraphApi, researchApi: ResearchApi) {
     MaterialTheme {
         var screen by remember { mutableStateOf("home") }
         Column(Modifier.fillMaxSize()) {
@@ -104,10 +104,14 @@ fun MainApp(api: ScienceOsApi, focusApi: FocusApi, reviewApi: ReviewApi) {
                 Button(onClick = { screen = "home" }) { Text(if (screen == "home") "● 首页" else "首页") }
                 Button(onClick = { screen = "focus" }) { Text(if (screen == "focus") "● 专注" else "专注") }
                 Button(onClick = { screen = "review" }) { Text(if (screen == "review") "● 复习" else "复习") }
+                Button(onClick = { screen = "graph" }) { Text(if (screen == "graph") "● 图谱" else "图谱") }
+                Button(onClick = { screen = "research" }) { Text(if (screen == "research") "● 科研" else "科研") }
             }
             when (screen) {
                 "focus" -> FocusScreen(focusApi)
                 "review" -> ReviewScreen(reviewApi)
+                "graph" -> GraphScreen(graphApi)
+                "research" -> ResearchScreen(researchApi)
                 else -> HomeScreen(api)
             }
         }

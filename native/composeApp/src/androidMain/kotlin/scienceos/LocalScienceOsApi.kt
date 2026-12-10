@@ -1,13 +1,13 @@
 package scienceos
 
-/**
- * 自包含数据源：直接用手机本地 SQLite 实现各接口，无需 HTTP/外部后端。
- */
+/** 自包含数据源：直接用手机本地 SQLite 实现各接口，无需 HTTP/外部后端。 */
 class LocalScienceOsApi(
     private val db: LocalDb,
     private val focus: FocusStore,
     private val review: ReviewStore,
-) : ScienceOsApi, FocusApi, ReviewApi {
+    private val graph: GraphStore,
+    private val research: ResearchStore,
+) : ScienceOsApi, FocusApi, ReviewApi, GraphApi, ResearchApi {
 
     override suspend fun fetchDashboard(): Dashboard = Dashboard(
         course_count = db.countCourses(),
@@ -39,4 +39,21 @@ class LocalScienceOsApi(
     override suspend fun dueReviews(): List<ReviewItem> = review.dueReviews()
 
     override suspend fun review(knowledgePointId: String, rating: Int) { review.review(knowledgePointId, rating) }
+
+    override suspend fun listCourses(): List<Course> = db.listCourses()
+
+    override suspend fun neighbors(courseId: String): List<GraphNeighbor> = graph.neighbors(courseId)
+
+    override suspend fun createProject(title: String, question: String): ResearchProject =
+        research.createProject(title, question)
+
+    override suspend fun listProjects(): List<ResearchProject> = research.listProjects()
+
+    override suspend fun projectDetail(id: String): ResearchProjectDetail? = research.projectDetail(id)
+
+    override suspend fun addPaper(projectId: String, title: String, authors: String, year: String, journal: String): ResearchPaper =
+        research.addPaper(projectId, title, authors, year, journal)
+
+    override suspend fun addRecord(projectId: String, type: String, title: String, content: String): ResearchRecord =
+        research.addRecord(projectId, type, title, content)
 }

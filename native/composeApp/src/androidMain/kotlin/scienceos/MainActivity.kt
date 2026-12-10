@@ -4,16 +4,18 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 
-/** Android 入口：自包含模式 —— 使用手机本地数据库（课程树 + 番茄时钟 + 间隔复习），无需外部后端。 */
+/** Android 入口：自包含模式 —— 全部数据与逻辑都在手机本地，无需外部后端。 */
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val db = LocalDb(applicationContext)
         val focus = FocusStore(db)
         val review = ReviewStore(db)
-        val api = LocalScienceOsApi(db, focus, review)
+        val graph = GraphStore(db)
+        val research = ResearchStore(db)
+        val api = LocalScienceOsApi(db, focus, review, graph, research)
         setContent {
-            MainApp(api, api, api)
+            MainApp(api, api, api, api, api)
         }
     }
 }

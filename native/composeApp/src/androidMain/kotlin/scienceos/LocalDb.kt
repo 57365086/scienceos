@@ -4,11 +4,8 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 
-/**
- * Android 本地数据库（自包含：数据与逻辑都在手机里，无需外部后端）。
- * 首次启动时从内置种子（CurriculumSeed.kt）导入课程树。
- */
-class LocalDb(context: Context) : SQLiteOpenHelper(context, "scienceos.db", null, 3) {
+/** 本地数据库（自包含）。v4：课程树 + 番茄 + 复习 + 知识图谱 + 科研工作台。 */
+class LocalDb(context: Context) : SQLiteOpenHelper(context, "scienceos.db", null, 4) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE subjects (id TEXT PRIMARY KEY, code TEXT, name TEXT, name_en TEXT)")
         db.execSQL(
@@ -19,26 +16,37 @@ class LocalDb(context: Context) : SQLiteOpenHelper(context, "scienceos.db", null
             "CREATE TABLE focus_tasks (id TEXT PRIMARY KEY, title TEXT NOT NULL, " +
                 "planned_duration_seconds INTEGER NOT NULL, actual_duration_seconds INTEGER NOT NULL DEFAULT 0, " +
                 "status TEXT NOT NULL DEFAULT 'NOT_STARTED', started_at INTEGER, last_resumed_at INTEGER, " +
-                "accumulated_seconds INTEGER NOT NULL DEFAULT 0, interrupt_count INTEGER NOT NULL DEFAULT 0, " +
-                "completed_at INTEGER)"
+                "accumulated_seconds INTEGER NOT NULL DEFAULT 0, interrupt_count INTEGER NOT NULL DEFAULT 0, completed_at INTEGER)"
         )
-        db.execSQL(
-            "CREATE TABLE knowledge_points (id TEXT PRIMARY KEY, name TEXT, definition TEXT, formula_latex TEXT)"
-        )
+        db.execSQL("CREATE TABLE knowledge_points (id TEXT PRIMARY KEY, name TEXT, definition TEXT, formula_latex TEXT)")
         db.execSQL(
             "CREATE TABLE review_items (id TEXT PRIMARY KEY, knowledge_point_id TEXT UNIQUE, " +
                 "stability_days REAL, difficulty REAL, retrievability REAL, last_review INTEGER, " +
                 "next_review INTEGER, review_count INTEGER, mastery_json TEXT)"
         )
+        db.execSQL(
+            "CREATE TABLE graph_edges (source_type TEXT, source_id TEXT, target_type TEXT, target_id TEXT, relation_type TEXT, explanation TEXT)"
+        )
+        db.execSQL(
+            "CREATE TABLE research_projects (id TEXT PRIMARY KEY, title TEXT, description TEXT, " +
+                "research_question TEXT, hypothesis TEXT, method TEXT, results TEXT, conclusion TEXT, " +
+                "status TEXT DEFAULT 'ACTIVE', progress REAL DEFAULT 0)"
+        )
+        db.execSQL(
+            "CREATE TABLE research_papers (id TEXT PRIMARY KEY, project_id TEXT, title TEXT, " +
+                "authors TEXT, year INTEGER, journal TEXT, doi TEXT, abstract TEXT)"
+        )
+        db.execSQL(
+            "CREATE TABLE research_records (id TEXT PRIMARY KEY, project_id TEXT, record_type TEXT, " +
+                "title TEXT, content TEXT, formula_latex TEXT)"
+        )
         seed(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        db.execSQL("DROP TABLE IF EXISTS review_items")
-        db.execSQL("DROP TABLE IF EXISTS knowledge_points")
-        db.execSQL("DROP TABLE IF EXISTS focus_tasks")
-        db.execSQL("DROP TABLE IF EXISTS courses")
-        db.execSQL("DROP TABLE IF EXISTS subjects")
+        for (t in listOf("research_records", "research_papers", "research_projects", "graph_edges", "review_items", "knowledge_points", "focus_tasks", "courses", "subjects")) {
+            db.execSQL("DROP TABLE IF EXISTS $t")
+        }
         onCreate(db)
     }
 
@@ -46,16 +54,18 @@ class LocalDb(context: Context) : SQLiteOpenHelper(context, "scienceos.db", null
         db.beginTransaction()
         try {
             for (s in SUBJECTS) {
-                db.execSQL(
-                    "INSERT OR IGNORE INTO subjects (id, code, name, name_en) VALUES (?,?,?,?)",
-                    arrayOf<Any?>(s.id, s.code, s.name, s.nameEn)
-                )
+                db.execSQL("INSERT OR IGNORE INTO subjects (id, code, name, name_en) VALUES (?,?,?,?)", arrayOf<Any?>(s.id, s.code, s.name, s.nameEn))
             }
             for (c in COURSES) {
                 db.execSQL(
-                    "INSERT OR IGNORE INTO courses (id, subject_id, title, academic_level, category, kind, description) " +
-                        "VALUES (?,?,?,?,?,?,?)",
+                    "INSERT OR IGNORE INTO courses (id, subject_id, title, academic_level, category, kind, description) VALUES (?,?,?,?,?,?,?)",
                     arrayOf<Any?>(c.id, c.subjectId, c.title, c.level, c.category, "CURRICULUM", c.description)
+                )
+            }
+            for (e in GRAPH_EDGES) {
+                db.execSQL(
+                    "INSERT INTO graph_edges (source_type, source_id, target_type, target_id, relation_type, explanation) VALUES (?,?,?,?,?,?)",
+                    arrayOf<Any?>(e.sourceType, e.sourceId, e.targetType, e.targetId, e.relation, e.explanation)
                 )
             }
             db.setTransactionSuccessful()
@@ -64,31 +74,21 @@ class LocalDb(context: Context) : SQLiteOpenHelper(context, "scienceos.db", null
         }
     }
 
-    fun countCourses(): Int = readableDatabase.rawQuery("SELECT COUNT(*) FROM courses", null).use { c ->
-        if (c.moveToFirst()) c.getInt(0) else 0
-    }
+    fun countCourses(): Int = readableDatabase.rawQuery("SELECT COUNT(*) FROM courses", null).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
 
-    fun countKnowledgePoints(): Int = 0
+    fun countKnowledgePoints(): Int = readableDatabase.rawQuery("SELECT COUNT(*) FROM knowledge_points", null).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
 
     fun listCourses(): List<Course> {
         val out = mutableListOf<Course>()
-        readableDatabase.rawQuery(
-            "SELECT id, subject_id, title, academic_level, category FROM courses ORDER BY title",
-            null
-        ).use { c ->
+        readableDatabase.rawQuery("SELECT id, subject_id, title, academic_level, category FROM courses ORDER BY title", null).use { c ->
             while (c.moveToNext()) {
-                out.add(
-                    Course(
-                        id = c.getString(0),
-                        subject_id = c.getString(1),
-                        title = c.getString(2),
-                        academic_level = c.getString(3),
-                        category = c.getString(4),
-                        review_status = "DRAFT"
-                    )
-                )
+                out.add(Course(id = c.getString(0), subject_id = c.getString(1), title = c.getString(2), academic_level = c.getString(3), category = c.getString(4), review_status = "DRAFT"))
             }
         }
         return out
     }
+
+    fun courseTitle(id: String): String? = readableDatabase.rawQuery("SELECT title FROM courses WHERE id = ?", arrayOf(id)).use { c -> if (c.moveToFirst()) c.getString(0) else null }
+
+    fun subjectName(id: String?): String? = if (id == null) null else readableDatabase.rawQuery("SELECT name FROM subjects WHERE id = ?", arrayOf(id)).use { c -> if (c.moveToFirst()) c.getString(0) else null }
 }
