@@ -6,9 +6,13 @@ import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 
 fun main() = application {
-    println("[ScienceOS] desktop client starting; backend http://127.0.0.1:4173")
+    println("[ScienceOS] desktop client starting")
+    BackendLauncher.startIfNeeded()
     Window(
-        onCloseRequest = ::exitApplication,
+        onCloseRequest = {
+            BackendLauncher.stop()
+            exitApplication()
+        },
         title = "ScienceOS",
         state = rememberWindowState(width = 900.dp, height = 640.dp),
     ) {
