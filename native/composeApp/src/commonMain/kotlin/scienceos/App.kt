@@ -93,7 +93,7 @@ fun App(api: ScienceOsApi) {
 }
 
 @Composable
-fun MainApp(api: ScienceOsApi, focusApi: FocusApi) {
+fun MainApp(api: ScienceOsApi, focusApi: FocusApi, reviewApi: ReviewApi) {
     MaterialTheme {
         var screen by remember { mutableStateOf("home") }
         Column(Modifier.fillMaxSize()) {
@@ -103,9 +103,11 @@ fun MainApp(api: ScienceOsApi, focusApi: FocusApi) {
             ) {
                 Button(onClick = { screen = "home" }) { Text(if (screen == "home") "● 首页" else "首页") }
                 Button(onClick = { screen = "focus" }) { Text(if (screen == "focus") "● 专注" else "专注") }
+                Button(onClick = { screen = "review" }) { Text(if (screen == "review") "● 复习" else "复习") }
             }
             when (screen) {
                 "focus" -> FocusScreen(focusApi)
+                "review" -> ReviewScreen(reviewApi)
                 else -> HomeScreen(api)
             }
         }

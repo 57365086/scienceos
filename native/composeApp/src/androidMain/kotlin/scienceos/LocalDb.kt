@@ -8,7 +8,7 @@ import android.database.sqlite.SQLiteOpenHelper
  * Android 本地数据库（自包含：数据与逻辑都在手机里，无需外部后端）。
  * 首次启动时从内置种子（CurriculumSeed.kt）导入课程树。
  */
-class LocalDb(context: Context) : SQLiteOpenHelper(context, "scienceos.db", null, 2) {
+class LocalDb(context: Context) : SQLiteOpenHelper(context, "scienceos.db", null, 3) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE subjects (id TEXT PRIMARY KEY, code TEXT, name TEXT, name_en TEXT)")
         db.execSQL(
@@ -22,10 +22,20 @@ class LocalDb(context: Context) : SQLiteOpenHelper(context, "scienceos.db", null
                 "accumulated_seconds INTEGER NOT NULL DEFAULT 0, interrupt_count INTEGER NOT NULL DEFAULT 0, " +
                 "completed_at INTEGER)"
         )
+        db.execSQL(
+            "CREATE TABLE knowledge_points (id TEXT PRIMARY KEY, name TEXT, definition TEXT, formula_latex TEXT)"
+        )
+        db.execSQL(
+            "CREATE TABLE review_items (id TEXT PRIMARY KEY, knowledge_point_id TEXT UNIQUE, " +
+                "stability_days REAL, difficulty REAL, retrievability REAL, last_review INTEGER, " +
+                "next_review INTEGER, review_count INTEGER, mastery_json TEXT)"
+        )
         seed(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        db.execSQL("DROP TABLE IF EXISTS review_items")
+        db.execSQL("DROP TABLE IF EXISTS knowledge_points")
         db.execSQL("DROP TABLE IF EXISTS focus_tasks")
         db.execSQL("DROP TABLE IF EXISTS courses")
         db.execSQL("DROP TABLE IF EXISTS subjects")
