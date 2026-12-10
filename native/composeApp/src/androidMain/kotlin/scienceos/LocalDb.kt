@@ -8,17 +8,25 @@ import android.database.sqlite.SQLiteOpenHelper
  * Android 本地数据库（自包含：数据与逻辑都在手机里，无需外部后端）。
  * 首次启动时从内置种子（CurriculumSeed.kt）导入课程树。
  */
-class LocalDb(context: Context) : SQLiteOpenHelper(context, "scienceos.db", null, 1) {
+class LocalDb(context: Context) : SQLiteOpenHelper(context, "scienceos.db", null, 2) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE subjects (id TEXT PRIMARY KEY, code TEXT, name TEXT, name_en TEXT)")
         db.execSQL(
             "CREATE TABLE courses (id TEXT PRIMARY KEY, subject_id TEXT, title TEXT, " +
                 "academic_level TEXT, category TEXT, kind TEXT, description TEXT)"
         )
+        db.execSQL(
+            "CREATE TABLE focus_tasks (id TEXT PRIMARY KEY, title TEXT NOT NULL, " +
+                "planned_duration_seconds INTEGER NOT NULL, actual_duration_seconds INTEGER NOT NULL DEFAULT 0, " +
+                "status TEXT NOT NULL DEFAULT 'NOT_STARTED', started_at INTEGER, last_resumed_at INTEGER, " +
+                "accumulated_seconds INTEGER NOT NULL DEFAULT 0, interrupt_count INTEGER NOT NULL DEFAULT 0, " +
+                "completed_at INTEGER)"
+        )
         seed(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        db.execSQL("DROP TABLE IF EXISTS focus_tasks")
         db.execSQL("DROP TABLE IF EXISTS courses")
         db.execSQL("DROP TABLE IF EXISTS subjects")
         onCreate(db)

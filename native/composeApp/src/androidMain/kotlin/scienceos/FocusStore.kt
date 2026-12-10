@@ -1,0 +1,84 @@
+package scienceos
+
+import android.database.Cursor
+import java.util.UUID
+
+/** 番茄任务状态机（自包含，镜像后端 focus 服务的核心逻辑）。 */
+class FocusStore(private val db: LocalDb) {
+
+    fun createTask(title: String, minutes: Int): FocusTask {
+        val planned = (minutes.coerceAtLeast(1)) * 60
+        val id = UUID.randomUUID().toString()
+        db.writableDatabase.execSQL(
+            "INSERT INTO focus_tasks (id, title, planned_duration_seconds, status) VALUES (?,?,?,?)",
+            arrayOf<Any?>(id, title, planned, "NOT_STARTED")
+        )
+        return getTask(id)!!
+    }
+
+    fun activeTask(): FocusTask? = db.readableDatabase.rawQuery(
+        "SELECT * FROM focus_tasks WHERE status IN ('IN_PROGRESS','PAUSED','INTERRUPTED') ORDER BY rowid DESC LIMIT 1",
+        null
+    ).use { c -> if (c.moveToFirst()) map(c) else null }
+
+    fun getTask(id: String): FocusTask? = db.readableDatabase.rawQuery(
+        "SELECT * FROM focus_tasks WHERE id = ?", arrayOf(id)
+    ).use { c -> if (c.moveToFirst()) map(c) else null }
+
+    fun start(id: String) {
+        val now = System.currentTimeMillis()
+        val t = getTask(id) ?: return
+        val started = t.startedAt ?: now
+        db.writableDatabase.execSQL(
+            "UPDATE focus_tasks SET status='IN_PROGRESS', started_at=?, last_resumed_at=?, accumulated_seconds=0 WHERE id=?",
+            arrayOf<Any?>(started, now, id)
+        )
+    }
+
+    fun pause(id: String) {
+        val now = System.currentTimeMillis()
+        val t = getTask(id) ?: return
+        val acc = accumulate(t, now)
+        db.writableDatabase.execSQL(
+            "UPDATE focus_tasks SET status='PAUSED', accumulated_seconds=?, last_resumed_at=NULL WHERE id=?",
+            arrayOf<Any?>(acc, id)
+        )
+    }
+
+    fun resume(id: String) {
+        db.writableDatabase.execSQL(
+            "UPDATE focus_tasks SET status='IN_PROGRESS', last_resumed_at=? WHERE id=?",
+            arrayOf<Any?>(System.currentTimeMillis(), id)
+        )
+    }
+
+    fun complete(id: String) {
+        val now = System.currentTimeMillis()
+        val t = getTask(id) ?: return
+        val acc = accumulate(t, now)
+        db.writableDatabase.execSQL(
+            "UPDATE focus_tasks SET status='COMPLETED', actual_duration_seconds=?, accumulated_seconds=?, completed_at=?, last_resumed_at=NULL WHERE id=?",
+            arrayOf<Any?>(acc, acc, now, id)
+        )
+    }
+
+    private fun accumulate(t: FocusTask, now: Long): Int {
+        return t.accumulatedSeconds + if (t.status == "IN_PROGRESS" && t.lastResumedAt != null) {
+            ((now - t.lastResumedAt) / 1000L).toInt()
+        } else 0
+    }
+
+    private fun map(c: Cursor): FocusTask = FocusTask(
+        id = c.getString(c.getColumnIndexOrThrow("id")),
+        title = c.getString(c.getColumnIndexOrThrow("title")),
+        plannedDurationSeconds = c.getInt(c.getColumnIndexOrThrow("planned_duration_seconds")),
+        actualDurationSeconds = c.getInt(c.getColumnIndexOrThrow("actual_duration_seconds")),
+        status = c.getString(c.getColumnIndexOrThrow("status")),
+        accumulatedSeconds = c.getInt(c.getColumnIndexOrThrow("accumulated_seconds")),
+        lastResumedAt = if (c.isNull(c.getColumnIndexOrThrow("last_resumed_at"))) null
+            else c.getLong(c.getColumnIndexOrThrow("last_resumed_at")),
+        startedAt = if (c.isNull(c.getColumnIndexOrThrow("started_at"))) null
+            else c.getLong(c.getColumnIndexOrThrow("started_at")),
+        interruptCount = c.getInt(c.getColumnIndexOrThrow("interrupt_count"))
+    )
+}

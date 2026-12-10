@@ -1,9 +1,13 @@
 package scienceos
 
 /**
- * 自包含数据源：直接用手机本地 SQLite 实现 ScienceOsApi，无需 HTTP/外部后端。
+ * 自包含数据源：直接用手机本地 SQLite 实现 ScienceOsApi + FocusApi，无需 HTTP/外部后端。
  */
-class LocalScienceOsApi(private val db: LocalDb) : ScienceOsApi {
+class LocalScienceOsApi(
+    private val db: LocalDb,
+    private val focus: FocusStore,
+) : ScienceOsApi, FocusApi {
+
     override suspend fun fetchDashboard(): Dashboard = Dashboard(
         course_count = db.countCourses(),
         knowledge_point_count = db.countKnowledgePoints(),
@@ -13,4 +17,17 @@ class LocalScienceOsApi(private val db: LocalDb) : ScienceOsApi {
     )
 
     override suspend fun fetchCourses(): List<Course> = db.listCourses()
+
+    override suspend fun activeTask(): FocusTask? = focus.activeTask()
+
+    override suspend fun createTask(title: String, minutes: Int): FocusTask =
+        focus.createTask(title, minutes)
+
+    override suspend fun start(id: String) { focus.start(id) }
+
+    override suspend fun pause(id: String) { focus.pause(id) }
+
+    override suspend fun resume(id: String) { focus.resume(id) }
+
+    override suspend fun complete(id: String) { focus.complete(id) }
 }
