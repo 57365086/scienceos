@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>ScienceOS · 个人科学知识操作系统</title>
+    <link rel="stylesheet" href="/styles.css" />
+    <link
+      rel="stylesheet"
+      href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css"
+      crossorigin="anonymous"
+    />
+    <script
+      defer
+      src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"
+      crossorigin="anonymous"
+    ></script>
+  </head>
+  <body>
+    <div class="app">
+      <aside class="sidebar">
+        <div class="brand">
+          <span class="brand-mark">Σ</span>
+          <span class="brand-name">ScienceOS</span>
+        </div>
+        <nav class="nav">
+          <a href="#/dashboard" data-route="dashboard">仪表盘</a>
+          <a href="#/courses" data-route="courses">课程体系</a>
+          <a href="#/graph" data-route="graph">知识图谱</a>
+          <a href="#/bilibili" data-route="bilibili">B站课程</a>
+          <a href="#/tutor" data-route="tutor">AI 导师</a>
+          <a href="#/plan" data-route="plan">计划·复习</a>
+          <a href="#/companion" data-route="companion">督学</a>
+          <a href="#/research" data-route="research">科研</a>
+          <a href="#/focus" data-route="focus">专注 · 番茄</a>
+          <a href="#/settings" data-route="settings">设置</a>
+        </nav>
+        <div class="sidebar-foot">
+          <span id="conn-status" class="conn-status">连接中…</span>
+        </div>
+      </aside>
+      <main id="view" class="view">
+        <div class="loading">加载中…</div>
+      </main>
+    </div>
+    <div id="toast" class="toast" hidden></div>
+    <script src="/app.js"></script>
+  </body>
+</html>

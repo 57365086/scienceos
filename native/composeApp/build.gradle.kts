@@ -51,6 +51,12 @@ android {
     namespace = "com.scienceos.app"
     compileSdk = 34
 
+    sourceSets {
+        getByName("main") {
+            assets.srcDirs("src/androidMain/assets")
+        }
+    }
+
     defaultConfig {
         applicationId = "com.scienceos.app"
         minSdk = 24
