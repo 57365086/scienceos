@@ -3,26 +3,31 @@ package scienceos
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
-import java.net.URI
-import java.net.http.HttpClient
-import java.net.http.HttpRequest
-import java.net.http.HttpResponse
+import java.net.HttpURLConnection
+import java.net.URL
 
-/** JVM 实现：用 java.net.http 直连本地 ScienceOS 后端，kotlinx.serialization 解析 JSON。 */
+/**
+ * JVM 实现：用 HttpURLConnection（java.base，任何 jlink 运行时都包含）直连本地后端。
+ * 注意：不用 java.net.http.HttpClient —— 它在精简的 jlink 运行时里可能缺失。
+ */
 class JvmScienceOsApi(
     private val baseUrl: String = "http://127.0.0.1:4173",
 ) : ScienceOsApi {
-    private val client: HttpClient = HttpClient.newHttpClient()
     private val json = Json { ignoreUnknownKeys = true }
 
     private suspend fun get(path: String): String = withContext(Dispatchers.IO) {
-        val request = HttpRequest.newBuilder(URI("$baseUrl$path")).GET().build()
-        client.send(request, HttpResponse.BodyHandlers.ofString()).body()
+        val conn = URL("$baseUrl$path").openConnection() as HttpURLConnection
+        conn.requestMethod = "GET"
+        conn.connectTimeout = 5000
+        conn.readTimeout = 10000
+        try {
+            conn.inputStream.bufferedReader().use { it.readText() }
+        } finally {
+            conn.disconnect()
+        }
     }
 
-    override suspend fun fetchDashboard(): Dashboard =
-        json.decodeFromString(get("/api/dashboard"))
+    override suspend fun fetchDashboard(): Dashboard = json.decodeFromString(get("/api/dashboard"))
 
-    override suspend fun fetchCourses(): List<Course> =
-        json.decodeFromString(get("/api/courses"))
+    override suspend fun fetchCourses(): List<Course> = json.decodeFromString(get("/api/courses"))
 }
