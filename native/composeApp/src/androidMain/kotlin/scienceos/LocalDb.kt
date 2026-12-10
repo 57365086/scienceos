@@ -1,0 +1,76 @@
+package scienceos
+
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+
+/**
+ * Android 本地数据库（自包含：数据与逻辑都在手机里，无需外部后端）。
+ * 首次启动时从内置种子（CurriculumSeed.kt）导入课程树。
+ */
+class LocalDb(context: Context) : SQLiteOpenHelper(context, "scienceos.db", null, 1) {
+    override fun onCreate(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE subjects (id TEXT PRIMARY KEY, code TEXT, name TEXT, name_en TEXT)")
+        db.execSQL(
+            "CREATE TABLE courses (id TEXT PRIMARY KEY, subject_id TEXT, title TEXT, " +
+                "academic_level TEXT, category TEXT, kind TEXT, description TEXT)"
+        )
+        seed(db)
+    }
+
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        db.execSQL("DROP TABLE IF EXISTS courses")
+        db.execSQL("DROP TABLE IF EXISTS subjects")
+        onCreate(db)
+    }
+
+    private fun seed(db: SQLiteDatabase) {
+        db.beginTransaction()
+        try {
+            for (s in SUBJECTS) {
+                db.execSQL(
+                    "INSERT OR IGNORE INTO subjects (id, code, name, name_en) VALUES (?,?,?,?)",
+                    arrayOf<Any?>(s.id, s.code, s.name, s.nameEn)
+                )
+            }
+            for (c in COURSES) {
+                db.execSQL(
+                    "INSERT OR IGNORE INTO courses (id, subject_id, title, academic_level, category, kind, description) " +
+                        "VALUES (?,?,?,?,?,?,?)",
+                    arrayOf<Any?>(c.id, c.subjectId, c.title, c.level, c.category, "CURRICULUM", c.description)
+                )
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    fun countCourses(): Int = readableDatabase.rawQuery("SELECT COUNT(*) FROM courses", null).use { c ->
+        if (c.moveToFirst()) c.getInt(0) else 0
+    }
+
+    fun countKnowledgePoints(): Int = 0
+
+    fun listCourses(): List<Course> {
+        val out = mutableListOf<Course>()
+        readableDatabase.rawQuery(
+            "SELECT id, subject_id, title, academic_level, category FROM courses ORDER BY title",
+            null
+        ).use { c ->
+            while (c.moveToNext()) {
+                out.add(
+                    Course(
+                        id = c.getString(0),
+                        subject_id = c.getString(1),
+                        title = c.getString(2),
+                        academic_level = c.getString(3),
+                        category = c.getString(4),
+                        review_status = "DRAFT"
+                    )
+                )
+            }
+        }
+        return out
+    }
+}
