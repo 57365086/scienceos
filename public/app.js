@@ -84,6 +84,7 @@ const REL_COLOR = {
   EXPANDS_TO: '#a371f7', default: '#8b949e',
 };
 const CONF_BADGE = { HIGH: 'green', MEDIUM: 'amber', LOW: 'gray' };
+const ACCESS_ZH = { OPEN: '开放下载', FREE_ONLINE: '免费在线', PAID: '付费', BIBLIO_ONLY: '仅书目' };
 
 function badge(status) {
   const cls = STATUS_BADGE[status] || 'gray';
@@ -368,6 +369,17 @@ async function renderCourseDetail(id) {
       </div>
       <div class="kv"><b>课程目标</b><div>${esc(c.objectives || '（待整理）')}</div></div>
       <div class="kv"><b>先修课程</b><div class="pill-list" style="margin-top:4px">${prereq}</div></div>
+    </div>
+
+    <div class="card" style="margin-top:14px">
+      <h3>关联教材（${(c.textbooks || []).length}）</h3>
+      ${(c.textbooks || []).length ? (c.textbooks.map((t) => `
+        <div class="neighbor-row" style="border-bottom:1px solid var(--border);padding:6px 0">
+          <b>${esc(t.title)}</b>
+          <span class="badge ${t.access_type === 'OPEN' ? 'green' : 'gray'}">${esc(ACCESS_ZH[t.access_type] || t.access_type)}</span>
+          <span class="muted">${esc(t.author || '')}${t.license ? ' · ' + esc(t.license) : ''}</span>
+          ${t.official_url ? `<a class="btn sm" href="${esc(t.official_url)}" target="_blank" rel="noopener">官方下载/在线阅读</a>` : ''}
+        </div>`).join('')) : '<div class="muted">暂无关联教材（仅收录合法开放资源）。</div>'}
     </div>
 
     <div class="card" style="margin-top:14px">

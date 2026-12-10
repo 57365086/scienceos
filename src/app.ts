@@ -13,6 +13,7 @@ import { aiCallsRouter, aiStatusRouter, tutorRouter } from './routes/tutor.js';
 import { masteryRouter, plannerRouter, reviewsRouter } from './routes/planner.js';
 import { gamificationRouter, notificationsRouter } from './routes/gamification.js';
 import { researchRouter } from './routes/research.js';
+import { listTextbooks } from './repos/textbook.repo.js';
 import { exportUserData } from './services/export.service.js';
 import { DEFAULT_USER_ID } from './repos/user.repo.js';
 import { ApiError } from './services/focus.service.js';
@@ -65,6 +66,13 @@ export function createApp(options: AppOptions): express.Express {
   app.use('/api/gamification', gamificationRouter(ctx));
   app.use('/api/notifications', notificationsRouter(ctx));
   app.use('/api/research', researchRouter(ctx));
+
+  // 教材库（合法开放资源）
+  app.get('/api/textbooks', (req, res) => {
+    const subject = typeof req.query.subject === 'string' ? req.query.subject : undefined;
+    const course = typeof req.query.course === 'string' ? req.query.course : undefined;
+    res.json(listTextbooks(options.db, { subject_code: subject, course_title: course }));
+  });
 
   // Full user data export (PART 21: export notes & learning records).
   app.get('/api/export', (_req, res) => {

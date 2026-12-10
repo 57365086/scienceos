@@ -198,6 +198,7 @@ export interface CourseDetail extends Course {
   chapters: Chapter[];
   knowledge_points: KnowledgePoint[];
   prerequisites: { id: string; title: string; subject_code: string | null }[];
+  textbooks: Textbook[];
 }
 
 export interface CurriculumCategory {
@@ -707,4 +708,24 @@ export interface ResearchProjectDetail extends ResearchProject {
   knowledge_points: { id: string; name: string }[];
   papers: ResearchPaper[];
   records: ResearchRecord[];
+}
+
+// ---------- Textbook library (PART 7: legal open resources only) ----------
+
+export type TextbookAccessType = 'OPEN' | 'FREE_ONLINE' | 'PAID' | 'BIBLIO_ONLY';
+
+export interface Textbook {
+  id: string;
+  title: string;
+  author: string | null;
+  publisher: string | null;
+  isbn: string | null;
+  official_url: string | null;
+  license: string | null;
+  access_type: TextbookAccessType;
+  subject_code: string | null;
+  course_title: string | null;
+  created_at: string;
+  updated_at: string;
+  version: number;
 }

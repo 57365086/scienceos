@@ -1,6 +1,7 @@
 import type { Database } from '../db/database.js';
 import { row, rows, run, type SqlInput } from '../db/database.js';
 import { nowIso, newId, parseJson } from '../lib/util.js';
+import { getTextbooksForCourse } from './textbook.repo.js';
 import type {
   Chapter,
   Course,
@@ -198,7 +199,7 @@ export function getCourseDetail(db: Database, id: string): CourseDetail | undefi
       )
     : [];
 
-  return { ...course, subject, chapters, knowledge_points, prerequisites };
+  return { ...course, subject, chapters, knowledge_points, prerequisites, textbooks: getTextbooksForCourse(db, course.title) };
 }
 
 export function addChapter(db: Database, courseId: string, input: CreateChapterInput): Chapter {

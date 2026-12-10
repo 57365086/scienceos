@@ -544,4 +544,27 @@ export const MIGRATIONS: Migration[] = [
       `CREATE INDEX IF NOT EXISTS idx_research_record_project ON research_records(project_id)`
     ],
   },
+  {
+    version: 10,
+    name: 'textbook-library',
+    statements: [
+      `CREATE TABLE IF NOT EXISTS textbooks (
+        id          TEXT PRIMARY KEY,
+        title       TEXT NOT NULL,
+        author      TEXT,
+        publisher   TEXT,
+        isbn        TEXT,
+        official_url TEXT,
+        license     TEXT,
+        access_type TEXT NOT NULL DEFAULT 'OPEN',
+        subject_code TEXT,
+        course_title TEXT,
+        created_at  TEXT NOT NULL,
+        updated_at  TEXT NOT NULL,
+        version     INTEGER NOT NULL DEFAULT 1
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_textbook_subject ON textbooks(subject_code)`,
+      `CREATE INDEX IF NOT EXISTS idx_textbook_course ON textbooks(course_title)`
+    ],
+  },
 ];

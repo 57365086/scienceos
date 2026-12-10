@@ -15,7 +15,7 @@ class MainActivity : ComponentActivity() {
         val research = ResearchStore(db)
         val api = LocalScienceOsApi(db, focus, review, graph, research)
         setContent {
-            MainApp(api, api, api, api, api)
+            MainApp(api, api, api, api, api, api)
         }
     }
 }

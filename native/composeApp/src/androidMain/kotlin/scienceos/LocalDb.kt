@@ -5,7 +5,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 
 /** 本地数据库（自包含）。v4：课程树 + 番茄 + 复习 + 知识图谱 + 科研工作台。 */
-class LocalDb(context: Context) : SQLiteOpenHelper(context, "scienceos.db", null, 4) {
+class LocalDb(context: Context) : SQLiteOpenHelper(context, "scienceos.db", null, 5) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE subjects (id TEXT PRIMARY KEY, code TEXT, name TEXT, name_en TEXT)")
         db.execSQL(
@@ -40,11 +40,14 @@ class LocalDb(context: Context) : SQLiteOpenHelper(context, "scienceos.db", null
             "CREATE TABLE research_records (id TEXT PRIMARY KEY, project_id TEXT, record_type TEXT, " +
                 "title TEXT, content TEXT, formula_latex TEXT)"
         )
+        db.execSQL(
+            "CREATE TABLE textbooks (title TEXT, author TEXT, access_type TEXT, license TEXT, official_url TEXT, course_title TEXT)"
+        )
         seed(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        for (t in listOf("research_records", "research_papers", "research_projects", "graph_edges", "review_items", "knowledge_points", "focus_tasks", "courses", "subjects")) {
+        for (t in listOf("textbooks", "research_records", "research_papers", "research_projects", "graph_edges", "review_items", "knowledge_points", "focus_tasks", "courses", "subjects")) {
             db.execSQL("DROP TABLE IF EXISTS $t")
         }
         onCreate(db)
@@ -68,6 +71,12 @@ class LocalDb(context: Context) : SQLiteOpenHelper(context, "scienceos.db", null
                     arrayOf<Any?>(e.sourceType, e.sourceId, e.targetType, e.targetId, e.relation, e.explanation)
                 )
             }
+            for (tb in TEXTBOOK_SEEDS) {
+                db.execSQL(
+                    "INSERT INTO textbooks (title, author, access_type, license, official_url, course_title) VALUES (?,?,?,?,?,?)",
+                    arrayOf<Any?>(tb.title, tb.author, tb.accessType, tb.license, tb.url, tb.courseTitle)
+                )
+            }
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
@@ -83,6 +92,19 @@ class LocalDb(context: Context) : SQLiteOpenHelper(context, "scienceos.db", null
         readableDatabase.rawQuery("SELECT id, subject_id, title, academic_level, category FROM courses ORDER BY title", null).use { c ->
             while (c.moveToNext()) {
                 out.add(Course(id = c.getString(0), subject_id = c.getString(1), title = c.getString(2), academic_level = c.getString(3), category = c.getString(4), review_status = "DRAFT"))
+            }
+        }
+        return out
+    }
+
+    fun listTextbooks(): List<TextbookInfo> {
+        val out = mutableListOf<TextbookInfo>()
+        readableDatabase.rawQuery(
+            "SELECT title, author, access_type, license, official_url, course_title FROM textbooks ORDER BY title",
+            null
+        ).use { c ->
+            while (c.moveToNext()) {
+                out.add(TextbookInfo(c.getString(0), c.str(1), c.getString(2), c.str(3), c.str(4), c.str(5)))
             }
         }
         return out

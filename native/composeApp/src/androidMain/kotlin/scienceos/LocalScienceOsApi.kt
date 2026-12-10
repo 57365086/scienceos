@@ -7,7 +7,7 @@ class LocalScienceOsApi(
     private val review: ReviewStore,
     private val graph: GraphStore,
     private val research: ResearchStore,
-) : ScienceOsApi, FocusApi, ReviewApi, GraphApi, ResearchApi {
+) : ScienceOsApi, FocusApi, ReviewApi, GraphApi, ResearchApi, TextbookApi {
 
     override suspend fun fetchDashboard(): Dashboard = Dashboard(
         course_count = db.countCourses(),
@@ -56,4 +56,6 @@ class LocalScienceOsApi(
 
     override suspend fun addRecord(projectId: String, type: String, title: String, content: String): ResearchRecord =
         research.addRecord(projectId, type, title, content)
+
+    override suspend fun listTextbooks(): List<TextbookInfo> = db.listTextbooks()
 }
