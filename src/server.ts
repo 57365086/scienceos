@@ -8,6 +8,7 @@ import { buildGraph } from './services/graph.service.js';
 import { resumePendingJobs } from './services/import-job.service.js';
 import { seedAchievements } from './services/gamification.service.js';
 import { seedTextbooks } from './repos/textbook.repo.js';
+import { seedCalculus } from './services/content.service.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -39,6 +40,8 @@ resumePendingJobs(db).then((n) => {
 seedAchievements(db);
 const tb = seedTextbooks(db);
 console.log(`[scienceos] textbooks seed: created=${tb.created} skipped=${tb.skipped}`);
+const calc = seedCalculus(db);
+console.log(`[scienceos] calculus content seed: chapters=${calc.chapters} kps=${calc.knowledge_points}`);
 
 const app = createApp({ db, staticDir: STATIC_DIR });
 

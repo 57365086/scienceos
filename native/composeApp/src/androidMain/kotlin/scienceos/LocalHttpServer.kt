@@ -318,12 +318,31 @@ class LocalHttpServer(
             })
             l
         }
+        val chapters = db.readableDatabase.rawQuery("SELECT id, title, position FROM chapters WHERE course_id = ? ORDER BY position", arrayOf(id)).use { cur ->
+            val l = mutableListOf<JsonObject>()
+            while (cur.moveToNext()) l.add(buildJsonObject {
+                put("id", cur.getString(0)); put("title", cur.getString(1)); put("position", cur.getInt(2))
+            })
+            l
+        }
+        val kps = db.readableDatabase.rawQuery("SELECT id, chapter_id, name, name_en, difficulty, definition, formula_latex FROM course_kps WHERE course_id = ? ORDER BY rowid", arrayOf(id)).use { cur ->
+            val l = mutableListOf<JsonObject>()
+            while (cur.moveToNext()) l.add(buildJsonObject {
+                put("id", cur.getString(0)); put("chapter_id", cur.str(1) ?: "")
+                put("name", cur.getString(2))
+                put("name_en", if (cur.isNull(3)) JsonNull else JsonPrimitive(cur.getString(3)))
+                put("difficulty", if (cur.isNull(4)) JsonNull else JsonPrimitive(cur.getInt(4)))
+                put("definition", if (cur.isNull(5)) JsonNull else JsonPrimitive(cur.getString(5)))
+                put("formula_latex", if (cur.isNull(6)) JsonNull else JsonPrimitive(cur.getString(6)))
+            })
+            l
+        }
         val base = courseJson(c.getString(0), subjectId, title, c.str(3), c.str(4), c.str(5))
         val o = buildJsonObject {
             base.forEach { (k, v) -> put(k, v) }
             put("subject", if (subj == null) JsonNull else subj)
-            put("chapters", buildJsonArray { })
-            put("knowledge_points", buildJsonArray { })
+            put("chapters", buildJsonArray { chapters.forEach { add(it) } })
+            put("knowledge_points", buildJsonArray { kps.forEach { add(it) } })
             put("prerequisites", buildJsonArray { prereq.forEach { add(it) } })
             put("textbooks", buildJsonArray { textbooks.forEach { add(it) } })
         }

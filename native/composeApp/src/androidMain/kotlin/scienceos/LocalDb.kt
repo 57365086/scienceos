@@ -3,9 +3,10 @@ package scienceos
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import java.util.UUID
 
-/** 本地数据库（自包含）。v4：课程树 + 番茄 + 复习 + 知识图谱 + 科研工作台。 */
-class LocalDb(context: Context) : SQLiteOpenHelper(context, "scienceos.db", null, 5) {
+/** 本地数据库（自包含）。v6：课程树 + 番茄 + 复习 + 图谱 + 科研 + 教材 + 课程内容（章节/知识点）。 */
+class LocalDb(context: Context) : SQLiteOpenHelper(context, "scienceos.db", null, 6) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE subjects (id TEXT PRIMARY KEY, code TEXT, name TEXT, name_en TEXT)")
         db.execSQL(
@@ -43,11 +44,16 @@ class LocalDb(context: Context) : SQLiteOpenHelper(context, "scienceos.db", null
         db.execSQL(
             "CREATE TABLE textbooks (title TEXT, author TEXT, access_type TEXT, license TEXT, official_url TEXT, course_title TEXT)"
         )
+        db.execSQL("CREATE TABLE chapters (id TEXT PRIMARY KEY, course_id TEXT, title TEXT, position INTEGER)")
+        db.execSQL(
+            "CREATE TABLE course_kps (id TEXT PRIMARY KEY, course_id TEXT, chapter_id TEXT, name TEXT, " +
+                "name_en TEXT, difficulty INTEGER, definition TEXT, formula_latex TEXT, common_mistakes TEXT)"
+        )
         seed(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        for (t in listOf("textbooks", "research_records", "research_papers", "research_projects", "graph_edges", "review_items", "knowledge_points", "focus_tasks", "courses", "subjects")) {
+        for (t in listOf("course_kps", "chapters", "textbooks", "research_records", "research_papers", "research_projects", "graph_edges", "review_items", "knowledge_points", "focus_tasks", "courses", "subjects")) {
             db.execSQL("DROP TABLE IF EXISTS $t")
         }
         onCreate(db)
@@ -76,6 +82,27 @@ class LocalDb(context: Context) : SQLiteOpenHelper(context, "scienceos.db", null
                     "INSERT INTO textbooks (title, author, access_type, license, official_url, course_title) VALUES (?,?,?,?,?,?)",
                     arrayOf<Any?>(tb.title, tb.author, tb.accessType, tb.license, tb.url, tb.courseTitle)
                 )
+            }
+            // 课程内容（微积分分类：极限/连续性/微分/积分）
+            for (cc in CALCULUS_SEEDS) {
+                val courseId = db.rawQuery("SELECT id FROM courses WHERE title = ?", arrayOf(cc.course)).use { c ->
+                    if (c.moveToFirst()) c.getString(0) else null
+                } ?: continue
+                var pos = 1
+                for (ch in cc.chapters) {
+                    val chapterId = UUID.randomUUID().toString()
+                    db.execSQL(
+                        "INSERT INTO chapters (id, course_id, title, position) VALUES (?,?,?,?)",
+                        arrayOf<Any?>(chapterId, courseId, ch.title, pos)
+                    )
+                    for (kp in ch.kps) {
+                        db.execSQL(
+                            "INSERT INTO course_kps (id, course_id, chapter_id, name, name_en, difficulty, definition, formula_latex, common_mistakes) VALUES (?,?,?,?,?,?,?,?,?)",
+                            arrayOf<Any?>(UUID.randomUUID().toString(), courseId, chapterId, kp.name, kp.nameEn, kp.difficulty, kp.definition, kp.formulaLatex, kp.commonMistakes)
+                        )
+                    }
+                    pos++
+                }
             }
             db.setTransactionSuccessful()
         } finally {
