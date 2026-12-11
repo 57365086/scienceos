@@ -37,13 +37,23 @@ class ReviewStore(private val db: LocalDb) {
         return out
     }
 
+    fun addReview(knowledgePointId: String) {
+        val exists = db.readableDatabase.rawQuery("SELECT id FROM review_items WHERE knowledge_point_id = ?", arrayOf(knowledgePointId)).use { it.moveToFirst() }
+        if (exists) return
+        val now = System.currentTimeMillis()
+        db.writableDatabase.execSQL(
+            "INSERT OR IGNORE INTO review_items (id, knowledge_point_id, stability_days, difficulty, retrievability, next_review, review_count, mastery_json) VALUES (?,?,?,?,?,?,?,?)",
+            arrayOf<Any?>(UUID.randomUUID().toString(), knowledgePointId, 1.0, 5.0, 1.0, now, 0, "{}")
+        )
+    }
+
     fun dueReviews(): List<ReviewItem> {
         val now = System.currentTimeMillis()
         val out = mutableListOf<ReviewItem>()
         db.readableDatabase.rawQuery(
             "SELECT r.id, r.knowledge_point_id, r.stability_days, r.difficulty, r.review_count, r.next_review, r.mastery_json, " +
                 "k.name, k.definition, k.formula_latex " +
-                "FROM review_items r LEFT JOIN knowledge_points k ON k.id = r.knowledge_point_id " +
+                "FROM review_items r LEFT JOIN course_kps k ON k.id = r.knowledge_point_id " +
                 "WHERE r.next_review IS NULL OR r.next_review <= ? ORDER BY r.retrievability ASC",
             arrayOf(now.toString())
         ).use { c ->

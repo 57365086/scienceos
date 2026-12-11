@@ -236,13 +236,20 @@ class LocalHttpServer(
 
             // ---- review ----
             p == "reviews/due" -> return reviewsDue()
-            p == "knowledge-points" -> return jsonArr(buildJsonArray { })
+            p == "reviews" && method == "POST" -> return addReview(body)
+            seg.size == 3 && seg[0] == "reviews" && seg[2] == "review" && method == "POST" -> return rateReview(seg[1], body)
+            p == "knowledge-points" -> return knowledgePointList()
+            seg.size == 2 && seg[0] == "knowledge-points" -> return knowledgePointDetail(seg[1])
 
             // ---- focus ----
             p == "focus-tasks" && method == "GET" -> return focusList()
             p == "focus-tasks" && method == "POST" -> return focusCreate(body)
             p == "focus-tasks/active" -> {
                 val t = focus.activeTask()
+                return ok(if (t == null) "null" else focusJson(t).toString())
+            }
+            seg.size == 3 && seg[0] == "focus-tasks" && method == "GET" -> {
+                val t = focus.getTask(seg[1])
                 return ok(if (t == null) "null" else focusJson(t).toString())
             }
             seg.size == 3 && seg[0] == "focus-tasks" && method == "POST" -> return focusAction(seg[1], seg[2])
@@ -497,8 +504,10 @@ class LocalHttpServer(
 
     private fun focusJson(t: FocusTask): JsonObject = buildJsonObject {
         put("id", t.id); put("title", t.title); put("status", t.status)
+        put("task_type", "READING")
         put("planned_duration_seconds", t.plannedDurationSeconds); put("actual_duration_seconds", t.actualDurationSeconds)
         put("accumulated_seconds", t.accumulatedSeconds); put("interrupt_count", t.interruptCount)
+        put("remaining_seconds", (t.plannedDurationSeconds - t.accumulatedSeconds).coerceAtLeast(0))
         put("started_at", JsonNull); put("last_resumed_at", JsonNull)
     }
 
@@ -546,11 +555,44 @@ class LocalHttpServer(
     }
 
     private fun researchDetail(id: String): Triple<Int, String, ByteArray> {
-        val d = research.projectDetail(id) ?: return notFound()
+        val p = db.readableDatabase.rawQuery(
+            "SELECT id, title, description, research_question, hypothesis, method, results, conclusion, status, progress FROM research_projects WHERE id = ?",
+            arrayOf(id)
+        ).use { c -> if (c.moveToFirst()) c else null } ?: return notFound()
+        val papers = db.readableDatabase.rawQuery("SELECT id, title, authors, year, journal, doi FROM research_papers WHERE project_id = ?", arrayOf(id)).use { c ->
+            val l = mutableListOf<JsonObject>()
+            while (c.moveToNext()) l.add(buildJsonObject {
+                put("id", c.getString(0)); put("title", c.getString(1))
+                put("authors", if (c.isNull(2)) JsonNull else JsonPrimitive(c.getString(2)))
+                put("year", if (c.isNull(3)) JsonNull else JsonPrimitive(c.getInt(3)))
+                put("journal", if (c.isNull(4)) JsonNull else JsonPrimitive(c.getString(4)))
+                put("doi", if (c.isNull(5)) JsonNull else JsonPrimitive(c.getString(5)))
+                put("reading_status", "UNREAD")
+            })
+            l
+        }
+        val records = db.readableDatabase.rawQuery("SELECT id, record_type, title, content, formula_latex FROM research_records WHERE project_id = ?", arrayOf(id)).use { c ->
+            val l = mutableListOf<JsonObject>()
+            while (c.moveToNext()) l.add(buildJsonObject {
+                put("id", c.getString(0)); put("record_type", c.getString(1)); put("title", c.getString(2))
+                put("content", if (c.isNull(3)) JsonNull else JsonPrimitive(c.getString(3)))
+                put("formula_latex", if (c.isNull(4)) JsonNull else JsonPrimitive(c.getString(4)))
+            })
+            l
+        }
         return json(buildJsonObject {
-            put("id", d.project.id); put("title", d.project.title); put("status", d.project.status)
-            put("papers", buildJsonArray { d.papers.forEach { p -> add(buildJsonObject { put("id", p.id); put("title", p.title) }) } })
-            put("records", buildJsonArray { d.records.forEach { r -> add(buildJsonObject { put("id", r.id); put("title", r.title) }) } })
+            put("id", p.getString(0)); put("title", p.getString(1))
+            put("description", if (p.isNull(2)) JsonNull else JsonPrimitive(p.getString(2)))
+            put("research_question", if (p.isNull(3)) JsonNull else JsonPrimitive(p.getString(3)))
+            put("hypothesis", if (p.isNull(4)) JsonNull else JsonPrimitive(p.getString(4)))
+            put("method", if (p.isNull(5)) JsonNull else JsonPrimitive(p.getString(5)))
+            put("results", if (p.isNull(6)) JsonNull else JsonPrimitive(p.getString(6)))
+            put("conclusion", if (p.isNull(7)) JsonNull else JsonPrimitive(p.getString(7)))
+            put("status", p.getString(8)); put("progress", p.getDouble(9))
+            put("subjects", buildJsonArray { })
+            put("knowledge_points", buildJsonArray { })
+            put("papers", buildJsonArray { papers.forEach { add(it) } })
+            put("records", buildJsonArray { records.forEach { add(it) } })
         })
     }
 
@@ -636,6 +678,58 @@ class LocalHttpServer(
             arrayOf<Any?>(id, courseId, chapterId, name, null, difficulty, definition, formula, null)
         )
         return json(buildJsonObject { put("id", id); put("course_id", courseId); put("name", name) })
+    }
+
+    private fun knowledgePointList(): Triple<Int, String, ByteArray> {
+        val kps = db.readableDatabase.rawQuery(
+            "SELECT id, course_id, name, name_en, difficulty, definition, formula_latex FROM course_kps ORDER BY name",
+            null
+        ).use { c ->
+            val l = mutableListOf<JsonObject>()
+            while (c.moveToNext()) l.add(buildJsonObject {
+                put("id", c.getString(0)); put("course_id", c.str(1) ?: ""); put("name", c.getString(2))
+                put("name_en", if (c.isNull(3)) JsonNull else JsonPrimitive(c.getString(3)))
+                put("difficulty", if (c.isNull(4)) JsonNull else JsonPrimitive(c.getInt(4)))
+                put("definition", if (c.isNull(5)) JsonNull else JsonPrimitive(c.getString(5)))
+                put("formula_latex", if (c.isNull(6)) JsonNull else JsonPrimitive(c.getString(6)))
+            })
+            l
+        }
+        return jsonArr(arr(kps))
+    }
+
+    private fun knowledgePointDetail(id: String): Triple<Int, String, ByteArray> {
+        val kp = db.readableDatabase.rawQuery(
+            "SELECT id, course_id, chapter_id, name, name_en, difficulty, definition, formula_latex, common_mistakes FROM course_kps WHERE id = ?",
+            arrayOf(id)
+        ).use { c -> if (c.moveToFirst()) c else null } ?: return notFound()
+        return json(buildJsonObject {
+            put("id", kp.getString(0)); put("course_id", kp.str(1) ?: ""); put("chapter_id", kp.str(2) ?: "")
+            put("name", kp.getString(3))
+            put("name_en", if (kp.isNull(4)) JsonNull else JsonPrimitive(kp.getString(4)))
+            put("difficulty", if (kp.isNull(5)) JsonNull else JsonPrimitive(kp.getInt(5)))
+            put("definition", if (kp.isNull(6)) JsonNull else JsonPrimitive(kp.getString(6)))
+            put("formula_latex", if (kp.isNull(7)) JsonNull else JsonPrimitive(kp.getString(7)))
+            put("common_mistakes", if (kp.isNull(8)) JsonNull else JsonPrimitive(kp.getString(8)))
+            put("academic_level", JsonNull); put("review_status", "DRAFT"); put("content_version", 1)
+            put("rigorous_definition", JsonNull); put("conditions", JsonNull)
+            put("physics_meaning", JsonNull); put("chemistry_meaning", JsonNull); put("dimension", JsonNull)
+            put("derivation", JsonNull); put("proof", JsonNull); put("example", JsonNull)
+            put("exercise", JsonNull); put("application", JsonNull)
+            put("variables_json", JsonNull); put("units_json", JsonNull); put("references_json", JsonNull); put("textbooks_json", JsonNull)
+        })
+    }
+
+    private fun addReview(body: String): Triple<Int, String, ByteArray> {
+        val kpId = extractJson(body, "knowledge_point_id") ?: return notFound()
+        review.addReview(kpId)
+        return json(buildJsonObject { put("ok", true) })
+    }
+
+    private fun rateReview(kpId: String, body: String): Triple<Int, String, ByteArray> {
+        val rating = extractJson(body, "rating")?.toIntOrNull() ?: 3
+        review.review(kpId, rating)
+        return json(buildJsonObject { put("ok", true) })
     }
 
     private fun parseQuery(q: String): Map<String, String> {
