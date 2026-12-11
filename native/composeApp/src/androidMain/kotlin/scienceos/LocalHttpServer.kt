@@ -434,20 +434,50 @@ class LocalHttpServer(
     }
 
     private fun graphNode(id: String): Triple<Int, String, ByteArray> {
-        val title = db.courseTitle(id) ?: return notFound()
-        val neighbors = graph.neighbors(id)
-        val o = buildJsonObject {
-            put("node", buildJsonObject { put("id", id); put("title", title); put("type", "course") })
-            put("neighbors", buildJsonArray {
-                neighbors.forEach { n ->
-                    add(buildJsonObject {
-                        put("name", n.name); put("relation", n.relation); put("direction", n.direction)
-                        put("explanation", if (n.explanation == null) JsonNull else JsonPrimitive(n.explanation))
-                    })
-                }
-            })
+        val course = db.readableDatabase.rawQuery("SELECT subject_id, title, academic_level FROM courses WHERE id = ?", arrayOf(id)).use { c ->
+            if (c.moveToFirst()) c else null
+        } ?: return notFound()
+        val title = course.getString(1)
+        val subjectId = course.str(0)
+        val node = buildJsonObject {
+            put("name", title); put("type", "course"); put("id", id)
+            put("subject_name", db.subjectName(subjectId) ?: "")
+            put("academic_level", course.str(2) ?: "")
         }
-        return json(o)
+        val neighbors = db.readableDatabase.rawQuery(
+            "SELECT source_type, source_id, target_type, target_id, relation_type, explanation FROM graph_edges " +
+                "WHERE (source_type='course' AND source_id=?) OR (target_type='course' AND target_id=?)",
+            arrayOf(id, id)
+        ).use { cur ->
+            val l = mutableListOf<JsonObject>()
+            while (cur.moveToNext()) {
+                val srcType = cur.getString(0); val srcId = cur.getString(1)
+                val tgtType = cur.getString(2); val tgtId = cur.getString(3)
+                val rel = cur.getString(4); val exp = cur.str(5)
+                val isSource = srcId == id
+                val nType = if (isSource) tgtType else srcType
+                val nId = if (isSource) tgtId else srcId
+                val nName = if (nType == "course") (db.courseTitle(nId) ?: nId) else (db.subjectName(nId) ?: nId)
+                val nCode = if (nType == "course") {
+                    db.readableDatabase.rawQuery("SELECT s.code FROM subjects s JOIN courses c ON c.subject_id = s.id WHERE c.id = ?", arrayOf(nId)).use { c2 -> if (c2.moveToFirst()) c2.getString(0) else null }
+                } else {
+                    db.readableDatabase.rawQuery("SELECT code FROM subjects WHERE id = ?", arrayOf(nId)).use { c2 -> if (c2.moveToFirst()) c2.getString(0) else null }
+                }
+                l.add(buildJsonObject {
+                    put("direction", if (isSource) "out" else "in")
+                    put("edge", buildJsonObject {
+                        put("relation_type", rel)
+                        put("explanation", if (exp == null) JsonNull else JsonPrimitive(exp))
+                    })
+                    put("neighbor", buildJsonObject {
+                        put("type", nType); put("id", nId); put("name", nName)
+                        put("subject_code", if (nCode == null) JsonNull else JsonPrimitive(nCode))
+                    })
+                })
+            }
+            l
+        }
+        return json(buildJsonObject { put("node", node); put("neighbors", buildJsonArray { neighbors.forEach { add(it) } }) })
     }
 
     private fun reviewsDue(): Triple<Int, String, ByteArray> {
