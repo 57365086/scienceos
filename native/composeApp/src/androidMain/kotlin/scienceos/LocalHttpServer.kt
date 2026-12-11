@@ -70,7 +70,7 @@ class LocalHttpServer(
                     }
                 }
                 var body = ""
-                if (method == "POST" && contentLength > 0) {
+                if ((method == "POST" || method == "PATCH") && contentLength > 0) {
                     val buf = CharArray(contentLength)
                     reader.read(buf)
                     body = buf.concatToString()
@@ -261,11 +261,14 @@ class LocalHttpServer(
 
             // ---- gamification / notifications / planner ----
             p == "gamification/overview" -> return gamification()
-            p == "notifications" -> return jsonArr(buildJsonArray { })
-            p == "planner/today" -> return json(buildJsonObject {
-                put("id", ""); put("plan_date", ""); put("available_minutes", 0); put("status", "ACTIVE")
-                put("tasks", buildJsonArray { })
-            })
+            p == "gamification/settings" && method == "PATCH" -> return updateGamification(body)
+            p == "gamification/streak-freeze" && method == "POST" -> return gamification()
+            p == "notifications" -> return notificationsList()
+            p == "notifications/due" -> return generateNotifications()
+            seg.size == 2 && seg[0] == "notifications" && method == "PATCH" -> return updateNotification(seg[1], body)
+            p == "planner/today" -> return planToday()
+            p == "planner/generate" && method == "POST" -> return generatePlan(body)
+            seg.size == 3 && seg[0] == "planner" && seg[1] == "tasks" && method == "POST" -> return planComplete(seg[2])
             p == "ai" -> return json(buildJsonObject {
                 put("config", buildJsonObject { put("configured", false) })
                 put("usage", buildJsonObject { put("prompt", 0); put("completion", 0) })
@@ -597,10 +600,12 @@ class LocalHttpServer(
     }
 
     private fun gamification(): Triple<Int, String, ByteArray> {
+        val goal = getSetting("daily_goal_minutes")?.toIntOrNull() ?: 30
+        val enabled = getSetting("gamification_enabled")?.toIntOrNull() ?: 1
         return json(buildJsonObject {
             put("stats", buildJsonObject {
                 put("xp_total", 0); put("level", 1); put("streak_current", 0); put("streak_best", 0)
-                put("daily_goal_minutes", 30); put("gamification_enabled", 1)
+                put("daily_goal_minutes", goal); put("gamification_enabled", enabled)
             })
             put("progress_to_next_level", buildJsonObject { put("current_xp", 0); put("next_level_xp", 100); put("percent", 0) })
             put("subject_stats", buildJsonArray { })
@@ -732,6 +737,99 @@ class LocalHttpServer(
         return json(buildJsonObject { put("ok", true) })
     }
 
+    private fun getSetting(key: String): String? = db.readableDatabase.rawQuery("SELECT value FROM app_settings WHERE key = ?", arrayOf(key)).use { c -> if (c.moveToFirst()) c.getString(0) else null }
+
+    private fun setSetting(key: String, value: String) {
+        db.writableDatabase.execSQL("INSERT OR REPLACE INTO app_settings (key, value) VALUES (?,?)", arrayOf<Any?>(key, value))
+    }
+
+    private fun updateGamification(body: String): Triple<Int, String, ByteArray> {
+        extractJson(body, "daily_goal_minutes")?.let { setSetting("daily_goal_minutes", it) }
+        extractJson(body, "gamification_enabled")?.let { setSetting("gamification_enabled", if (it == "true") "1" else "0") }
+        return gamification()
+    }
+
+    private fun planTasksJson(): List<JsonObject> = db.readableDatabase.rawQuery(
+        "SELECT id, task_type, ref_id, title, estimated_minutes, priority, priority_reason, status, position FROM plan_tasks ORDER BY position",
+        null
+    ).use { c ->
+        val l = mutableListOf<JsonObject>()
+        while (c.moveToNext()) l.add(buildJsonObject {
+            put("id", c.getString(0)); put("task_type", c.getString(1)); put("ref_id", c.str(2) ?: "")
+            put("title", c.getString(3)); put("estimated_minutes", c.getInt(4)); put("priority", c.getInt(5))
+            put("priority_reason", c.str(6) ?: ""); put("status", c.getString(7)); put("position", c.getInt(8))
+        })
+        l
+    }
+
+    private fun planToday(): Triple<Int, String, ByteArray> = json(buildJsonObject {
+        put("id", ""); put("plan_date", "today"); put("available_minutes", 60); put("status", "ACTIVE")
+        put("tasks", buildJsonArray { planTasksJson().forEach { add(it) } })
+    })
+
+    private fun generatePlan(body: String): Triple<Int, String, ByteArray> {
+        val minutes = extractJson(body, "available_minutes")?.toIntOrNull() ?: 60
+        val targetId = extractJson(body, "target_course_id")
+        db.writableDatabase.execSQL("DELETE FROM plan_tasks")
+        val courseIds = mutableListOf<String>()
+        if (targetId != null) {
+            courseIds.add(targetId)
+            db.readableDatabase.rawQuery("SELECT source_id FROM graph_edges WHERE relation_type='PREREQUISITE_OF' AND target_type='course' AND target_id=? LIMIT 4", arrayOf(targetId)).use { c ->
+                while (c.moveToNext()) courseIds.add(c.getString(0))
+            }
+        } else {
+            db.readableDatabase.rawQuery("SELECT id FROM courses WHERE category='微积分' LIMIT 4", null).use { c ->
+                while (c.moveToNext()) courseIds.add(c.getString(0))
+            }
+        }
+        val perTask = if (courseIds.isEmpty()) minutes else (minutes / courseIds.size).coerceAtLeast(5)
+        var pos = 1
+        for (cid in courseIds.take(6)) {
+            val title = db.courseTitle(cid) ?: continue
+            db.writableDatabase.execSQL(
+                "INSERT INTO plan_tasks (id, task_type, ref_id, title, estimated_minutes, priority, priority_reason, status, position, plan_date) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                arrayOf<Any?>(UUID.randomUUID().toString(), "LEARN", cid, "学习：$title", perTask, pos, "先修路径", "PENDING", pos, "today")
+            )
+            pos++
+        }
+        return planToday()
+    }
+
+    private fun planComplete(id: String): Triple<Int, String, ByteArray> {
+        db.writableDatabase.execSQL("UPDATE plan_tasks SET status = 'DONE' WHERE id = ?", arrayOf<Any?>(id))
+        return planToday()
+    }
+
+    private fun notificationsList(): Triple<Int, String, ByteArray> {
+        val list = db.readableDatabase.rawQuery("SELECT id, type, title, body, action_type, status FROM notifications ORDER BY rowid DESC LIMIT 20", null).use { c ->
+            val l = mutableListOf<JsonObject>()
+            while (c.moveToNext()) l.add(buildJsonObject {
+                put("id", c.getString(0)); put("type", c.getString(1)); put("title", c.getString(2))
+                put("body", if (c.isNull(3)) JsonNull else JsonPrimitive(c.getString(3)))
+                put("action_type", if (c.isNull(4)) JsonNull else JsonPrimitive(c.getString(4)))
+                put("status", c.getString(5))
+            })
+            l
+        }
+        return jsonArr(arr(list))
+    }
+
+    private fun generateNotifications(): Triple<Int, String, ByteArray> {
+        val goal = getSetting("daily_goal_minutes")?.toIntOrNull() ?: 30
+        val id = UUID.randomUUID().toString()
+        db.writableDatabase.execSQL(
+            "INSERT INTO notifications (id, type, title, body, action_type, status) VALUES (?,?,?,?,?,?)",
+            arrayOf<Any?>(id, "daily", "每日学习提醒", "今日已专注 0 分钟，目标 $goal 分钟。", "START_NOW", "UNREAD")
+        )
+        return jsonArr(buildJsonArray { })
+    }
+
+    private fun updateNotification(id: String, body: String): Triple<Int, String, ByteArray> {
+        val status = extractJson(body, "status") ?: "READ"
+        db.writableDatabase.execSQL("UPDATE notifications SET status = ? WHERE id = ?", arrayOf<Any?>(status, id))
+        return json(buildJsonObject { put("id", id); put("status", status) })
+    }
+
     private fun parseQuery(q: String): Map<String, String> {
         val m = mutableMapOf<String, String>()
         if (q.isEmpty()) return m
@@ -756,6 +854,8 @@ class LocalHttpServer(
             val end = body.indexOf('"', i + 1)
             return if (end < 0) null else body.substring(i + 1, end)
         }
+        if (i + 4 <= body.length && body.substring(i, i + 4) == "true") return "true"
+        if (i + 5 <= body.length && body.substring(i, i + 5) == "false") return "false"
         // 数字
         val start = i
         while (i < body.length && (body[i].isDigit() || body[i] == '.' || body[i] == '-')) i++

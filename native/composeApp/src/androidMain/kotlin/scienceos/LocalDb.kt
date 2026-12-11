@@ -5,8 +5,8 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import java.util.UUID
 
-/** 本地数据库（自包含）。v6：课程树 + 番茄 + 复习 + 图谱 + 科研 + 教材 + 课程内容（章节/知识点）。 */
-class LocalDb(context: Context) : SQLiteOpenHelper(context, "scienceos.db", null, 6) {
+/** 本地数据库（自包含）。v7：课程树 + 番茄 + 复习 + 图谱 + 科研 + 教材 + 课程内容 + 计划/设置/通知。 */
+class LocalDb(context: Context) : SQLiteOpenHelper(context, "scienceos.db", null, 7) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE subjects (id TEXT PRIMARY KEY, code TEXT, name TEXT, name_en TEXT)")
         db.execSQL(
@@ -49,11 +49,19 @@ class LocalDb(context: Context) : SQLiteOpenHelper(context, "scienceos.db", null
             "CREATE TABLE course_kps (id TEXT PRIMARY KEY, course_id TEXT, chapter_id TEXT, name TEXT, " +
                 "name_en TEXT, difficulty INTEGER, definition TEXT, formula_latex TEXT, common_mistakes TEXT)"
         )
+        db.execSQL("CREATE TABLE app_settings (key TEXT PRIMARY KEY, value TEXT)")
+        db.execSQL(
+            "CREATE TABLE plan_tasks (id TEXT PRIMARY KEY, task_type TEXT, ref_id TEXT, title TEXT, " +
+                "estimated_minutes INTEGER, priority INTEGER, priority_reason TEXT, status TEXT, position INTEGER, plan_date TEXT)"
+        )
+        db.execSQL(
+            "CREATE TABLE notifications (id TEXT PRIMARY KEY, type TEXT, title TEXT, body TEXT, action_type TEXT, status TEXT)"
+        )
         seed(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        for (t in listOf("course_kps", "chapters", "textbooks", "research_records", "research_papers", "research_projects", "graph_edges", "review_items", "knowledge_points", "focus_tasks", "courses", "subjects")) {
+        for (t in listOf("notifications", "plan_tasks", "app_settings", "course_kps", "chapters", "textbooks", "research_records", "research_papers", "research_projects", "graph_edges", "review_items", "knowledge_points", "focus_tasks", "courses", "subjects")) {
             db.execSQL("DROP TABLE IF EXISTS $t")
         }
         onCreate(db)
