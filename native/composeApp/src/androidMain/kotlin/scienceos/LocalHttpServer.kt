@@ -9,6 +9,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import java.util.UUID
 import kotlin.concurrent.thread
 
 /**
@@ -177,6 +178,9 @@ class LocalHttpServer(
             // ---- dashboard ----
             p == "dashboard" -> return dashboard()
 
+            // ---- search ----
+            p == "search" -> return search(params["q"] ?: "")
+
             // ---- subjects ----
             p == "subjects" -> {
                 val subs = db.readableDatabase.rawQuery("SELECT id, code, name, name_en FROM subjects ORDER BY code", null).use { c ->
@@ -203,6 +207,9 @@ class LocalHttpServer(
                 }
                 return jsonArr(arr(list))
             }
+            p == "courses" && method == "POST" -> return createCourse(body)
+            seg.size == 3 && seg[0] == "courses" && seg[2] == "chapters" && method == "POST" -> return addChapter(seg[1], body)
+            seg.size == 3 && seg[0] == "courses" && seg[2] == "knowledge-points" && method == "POST" -> return addKp(seg[1], body)
 
             // ---- course detail ----
             seg.size == 2 && seg[0] == "courses" -> return courseDetail(seg[1])
@@ -533,6 +540,72 @@ class LocalHttpServer(
             put("weekly_challenge", buildJsonObject { put("percent", 0); put("earned_xp", 0); put("target_xp", 0) })
             put("monthly_challenge", buildJsonObject { put("percent", 0); put("earned_xp", 0); put("target_xp", 0) })
         })
+    }
+
+    private fun search(q: String): Triple<Int, String, ByteArray> {
+        if (q.isBlank()) return json(buildJsonObject {
+            put("courses", buildJsonArray { }); put("knowledge_points", buildJsonArray { })
+        })
+        val like = "%$q%"
+        val courses = db.readableDatabase.rawQuery(
+            "SELECT id, subject_id, title, description, academic_level, category FROM courses WHERE title LIKE ? ORDER BY title LIMIT 20",
+            arrayOf(like)
+        ).use { c ->
+            val l = mutableListOf<JsonObject>()
+            while (c.moveToNext()) l.add(courseJson(c.getString(0), c.str(1), c.getString(2), c.str(3), c.str(4), c.str(5)))
+            l
+        }
+        val kps = db.readableDatabase.rawQuery(
+            "SELECT id, course_id, name, name_en, difficulty, definition, formula_latex FROM course_kps WHERE name LIKE ? ORDER BY name LIMIT 20",
+            arrayOf(like)
+        ).use { c ->
+            val l = mutableListOf<JsonObject>()
+            while (c.moveToNext()) l.add(buildJsonObject {
+                put("id", c.getString(0)); put("course_id", c.str(1) ?: ""); put("name", c.getString(2))
+                put("name_en", if (c.isNull(3)) JsonNull else JsonPrimitive(c.getString(3)))
+                put("definition", if (c.isNull(5)) JsonNull else JsonPrimitive(c.getString(5)))
+                put("formula_latex", if (c.isNull(6)) JsonNull else JsonPrimitive(c.getString(6)))
+            })
+            l
+        }
+        return json(buildJsonObject { put("courses", arr(courses)); put("knowledge_points", arr(kps)) })
+    }
+
+    private fun createCourse(body: String): Triple<Int, String, ByteArray> {
+        val title = extractJson(body, "title") ?: "未命名课程"
+        val subjectId = extractJson(body, "subject")?.let { code ->
+            db.readableDatabase.rawQuery("SELECT id FROM subjects WHERE code = ?", arrayOf(code)).use { c -> if (c.moveToFirst()) c.getString(0) else null }
+        }
+        val level = extractJson(body, "academic_level")
+        val desc = extractJson(body, "description")
+        val id = UUID.randomUUID().toString()
+        db.writableDatabase.execSQL(
+            "INSERT INTO courses (id, subject_id, title, academic_level, category, kind, description) VALUES (?,?,?,?,?,?,?)",
+            arrayOf<Any?>(id, subjectId, title, level, null, "USER", desc)
+        )
+        return json(courseJson(id, subjectId, title, desc, level, null))
+    }
+
+    private fun addChapter(courseId: String, body: String): Triple<Int, String, ByteArray> {
+        val title = extractJson(body, "title") ?: "章节"
+        val pos = db.readableDatabase.rawQuery("SELECT COALESCE(MAX(position),0)+1 FROM chapters WHERE course_id = ?", arrayOf(courseId)).use { c -> if (c.moveToFirst()) c.getInt(0) else 1 }
+        val id = UUID.randomUUID().toString()
+        db.writableDatabase.execSQL("INSERT INTO chapters (id, course_id, title, position) VALUES (?,?,?,?)", arrayOf<Any?>(id, courseId, title, pos))
+        return json(buildJsonObject { put("id", id); put("course_id", courseId); put("title", title); put("position", pos) })
+    }
+
+    private fun addKp(courseId: String, body: String): Triple<Int, String, ByteArray> {
+        val name = extractJson(body, "name") ?: "知识点"
+        val chapterId = extractJson(body, "chapter_id")
+        val difficulty = extractJson(body, "difficulty")?.toIntOrNull()
+        val definition = extractJson(body, "definition")
+        val formula = extractJson(body, "formula_latex")
+        val id = UUID.randomUUID().toString()
+        db.writableDatabase.execSQL(
+            "INSERT INTO course_kps (id, course_id, chapter_id, name, name_en, difficulty, definition, formula_latex, common_mistakes) VALUES (?,?,?,?,?,?,?,?,?)",
+            arrayOf<Any?>(id, courseId, chapterId, name, null, difficulty, definition, formula, null)
+        )
+        return json(buildJsonObject { put("id", id); put("course_id", courseId); put("name", name) })
     }
 
     private fun parseQuery(q: String): Map<String, String> {
