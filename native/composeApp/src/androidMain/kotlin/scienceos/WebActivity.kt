@@ -33,6 +33,13 @@ class WebActivity : ComponentActivity() {
             cacheMode = WebSettings.LOAD_DEFAULT
             mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
             textZoom = 100
+            // 关闭 WebView 强制深色，避免把页面已有的深色主题二次压暗导致按钮发黑
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                forceDark = WebSettings.FORCE_DARK_OFF
+            }
+            if (android.os.Build.VERSION.SDK_INT >= 33) {
+                isAlgorithmicDarkeningAllowed = false
+            }
         }
         web.webViewClient = WebViewClient()
         web.loadUrl("http://127.0.0.1:${srv.port}/")
