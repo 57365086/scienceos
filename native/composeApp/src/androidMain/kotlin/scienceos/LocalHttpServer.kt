@@ -75,12 +75,11 @@ class LocalHttpServer(
                     body = buf.concatToString()
                 }
 
-                val (status, contentType, resp) = route(method, rawPath, body)
-                val bytes = resp.toByteArray(Charsets.UTF_8)
+                val (status, contentType, bytes) = route(method, rawPath, body)
                 val out = s.getOutputStream()
                 val reason = if (status == 200) "OK" else if (status == 404) "Not Found" else "Error"
                 out.write("HTTP/1.1 $status $reason\r\n".toByteArray())
-                out.write("Content-Type: $contentType; charset=utf-8\r\n".toByteArray())
+                out.write("Content-Type: $contentType\r\n".toByteArray())
                 out.write("Content-Length: ${bytes.size}\r\n".toByteArray())
                 out.write("Connection: close\r\n".toByteArray())
                 out.write("Access-Control-Allow-Origin: *\r\n".toByteArray())
@@ -93,7 +92,7 @@ class LocalHttpServer(
     }
 
     // 返回 (status, contentType, body)
-    private fun route(method: String, rawPath: String, body: String): Triple<Int, String, String> {
+    private fun route(method: String, rawPath: String, body: String): Triple<Int, String, ByteArray> {
         val q = rawPath.indexOf('?')
         val path = if (q >= 0) rawPath.substring(0, q) else rawPath
         val query = if (q >= 0) rawPath.substring(q + 1) else ""
@@ -105,27 +104,50 @@ class LocalHttpServer(
                 "/app.js" -> return asset("web/app.js", "application/javascript")
                 "/styles.css" -> return asset("web/styles.css", "text/css")
             }
+            if (path.startsWith("/katex/")) return katexAsset(path.removePrefix("/katex/"))
         }
 
-        if (!path.startsWith("/api/")) return Triple(404, "text/plain", "not found")
+        if (!path.startsWith("/api/")) return Triple(404, "text/plain", "not found".toByteArray())
 
         val p = path.removePrefix("/api/")
         return api(method, p, query, body)
     }
 
-    private fun asset(name: String, mime: String): Triple<Int, String, String> {
+    private fun katexAsset(sub: String): Triple<Int, String, ByteArray> {
+        val mime = when {
+            sub.endsWith(".css") -> "text/css"
+            sub.endsWith(".js") -> "application/javascript"
+            sub.endsWith(".woff2") -> "font/woff2"
+            sub.endsWith(".woff") -> "font/woff"
+            sub.endsWith(".ttf") -> "font/ttf"
+            else -> "application/octet-stream"
+        }
+        val name = "web/katex/$sub"
+        val binary = sub.endsWith(".woff2") || sub.endsWith(".woff") || sub.endsWith(".ttf")
+        return if (binary) assetBytes(name, mime) else asset(name, mime)
+    }
+
+    private fun asset(name: String, mime: String): Triple<Int, String, ByteArray> {
         return try {
             val text = context.assets.open(name).bufferedReader(Charsets.UTF_8).use { it.readText() }
-            Triple(200, mime, text)
+            Triple(200, mime, text.toByteArray(Charsets.UTF_8))
         } catch (_: Exception) {
-            Triple(404, "text/plain", "asset not found")
+            Triple(404, "text/plain", "asset not found".toByteArray())
         }
     }
 
-    private fun json(o: JsonObject): Triple<Int, String, String> = Triple(200, "application/json", o.toString())
-    private fun jsonArr(a: JsonArray): Triple<Int, String, String> = Triple(200, "application/json", a.toString())
-    private fun ok(body: String) = Triple(200, "application/json", body)
-    private fun notFound() = Triple(404, "application/json", "{\"error\":\"not found\"}")
+    private fun assetBytes(name: String, mime: String): Triple<Int, String, ByteArray> {
+        return try {
+            Triple(200, mime, context.assets.open(name).use { it.readBytes() })
+        } catch (_: Exception) {
+            Triple(404, "text/plain", "asset not found".toByteArray())
+        }
+    }
+
+    private fun json(o: JsonObject): Triple<Int, String, ByteArray> = Triple(200, "application/json", o.toString().toByteArray())
+    private fun jsonArr(a: JsonArray): Triple<Int, String, ByteArray> = Triple(200, "application/json", a.toString().toByteArray())
+    private fun ok(body: String) = Triple(200, "application/json", body.toByteArray())
+    private fun notFound() = Triple(404, "application/json", "{\"error\":\"not found\"}".toByteArray())
 
     private fun courseJson(id: String, subjectId: String?, title: String, desc: String?, level: String?, category: String?): JsonObject = buildJsonObject {
         val now = isoNow()
@@ -147,7 +169,7 @@ class LocalHttpServer(
         put("Count", arr.size)
     }
 
-    private fun api(method: String, p: String, query: String, body: String): Triple<Int, String, String> {
+    private fun api(method: String, p: String, query: String, body: String): Triple<Int, String, ByteArray> {
         val seg = p.split('/').filter { it.isNotEmpty() }
         val params = parseQuery(query)
 
@@ -244,7 +266,7 @@ class LocalHttpServer(
         }
     }
 
-    private fun dashboard(): Triple<Int, String, String> {
+    private fun dashboard(): Triple<Int, String, ByteArray> {
         val courseCount = db.countCourses()
         val kpCount = review.listKnowledgePoints().size
         val o = buildJsonObject {
@@ -259,7 +281,7 @@ class LocalHttpServer(
         return json(o)
     }
 
-    private fun courseDetail(id: String): Triple<Int, String, String> {
+    private fun courseDetail(id: String): Triple<Int, String, ByteArray> {
         val c = db.readableDatabase.rawQuery("SELECT id, subject_id, title, description, academic_level, category FROM courses WHERE id = ?", arrayOf(id)).use { cur ->
             if (cur.moveToFirst()) cur else null
         } ?: return notFound()
@@ -308,7 +330,7 @@ class LocalHttpServer(
         return json(o)
     }
 
-    private fun curriculum(): Triple<Int, String, String> {
+    private fun curriculum(): Triple<Int, String, ByteArray> {
         val subs = db.readableDatabase.rawQuery("SELECT id, code, name, name_en FROM subjects ORDER BY code", null).use { c ->
             val l = mutableListOf<Pair<String, String>>()
             while (c.moveToNext()) l.add(c.getString(0) to c.getString(1))
@@ -330,7 +352,7 @@ class LocalHttpServer(
         return jsonArr(arr)
     }
 
-    private fun graphOverview(): Triple<Int, String, String> {
+    private fun graphOverview(): Triple<Int, String, ByteArray> {
         val edges = db.readableDatabase.rawQuery("SELECT relation_type, COUNT(*) FROM graph_edges GROUP BY relation_type", null).use { c ->
             val m = mutableMapOf<String, Int>()
             while (c.moveToNext()) m[c.getString(0)] = c.getInt(1)
@@ -352,7 +374,7 @@ class LocalHttpServer(
         return json(o)
     }
 
-    private fun graphNode(id: String): Triple<Int, String, String> {
+    private fun graphNode(id: String): Triple<Int, String, ByteArray> {
         val title = db.courseTitle(id) ?: return notFound()
         val neighbors = graph.neighbors(id)
         val o = buildJsonObject {
@@ -369,7 +391,7 @@ class LocalHttpServer(
         return json(o)
     }
 
-    private fun reviewsDue(): Triple<Int, String, String> {
+    private fun reviewsDue(): Triple<Int, String, ByteArray> {
         val due = review.dueReviews()
         val arr = buildJsonArray {
             due.forEach { r ->
@@ -392,14 +414,14 @@ class LocalHttpServer(
         put("started_at", JsonNull); put("last_resumed_at", JsonNull)
     }
 
-    private fun focusList(): Triple<Int, String, String> {
+    private fun focusList(): Triple<Int, String, ByteArray> {
         // 简化：只返回 active（如有）；列表暂无持久化分页
         val t = focus.activeTask()
         val arr = buildJsonArray { if (t != null) add(focusJson(t)) }
         return json(buildJsonObject { put("value", arr); put("Count", if (t == null) 0 else 1) })
     }
 
-    private fun focusCreate(body: String): Triple<Int, String, String> {
+    private fun focusCreate(body: String): Triple<Int, String, ByteArray> {
         val title = extractJson(body, "title") ?: "专注"
         val minutes = extractJson(body, "planned_minutes")?.toIntOrNull()
             ?: extractJson(body, "planned_duration_seconds")?.toIntOrNull()?.div(60) ?: 25
@@ -407,7 +429,7 @@ class LocalHttpServer(
         return json(focusJson(t))
     }
 
-    private fun focusAction(id: String, action: String): Triple<Int, String, String> {
+    private fun focusAction(id: String, action: String): Triple<Int, String, ByteArray> {
         when (action) {
             "start" -> focus.start(id)
             "pause" -> focus.pause(id)
@@ -418,7 +440,7 @@ class LocalHttpServer(
         return ok(if (t == null) "null" else focusJson(t).toString())
     }
 
-    private fun researchList(): Triple<Int, String, String> {
+    private fun researchList(): Triple<Int, String, ByteArray> {
         val projects = research.listProjects()
         val arr = buildJsonArray {
             projects.forEach { p -> add(buildJsonObject {
@@ -429,14 +451,14 @@ class LocalHttpServer(
         return json(buildJsonObject { put("value", arr); put("Count", projects.size) })
     }
 
-    private fun researchCreate(body: String): Triple<Int, String, String> {
+    private fun researchCreate(body: String): Triple<Int, String, ByteArray> {
         val title = extractJson(body, "title") ?: "项目"
         val q = extractJson(body, "research_question") ?: ""
         val p = research.createProject(title, q)
         return json(buildJsonObject { put("id", p.id); put("title", p.title); put("status", p.status) })
     }
 
-    private fun researchDetail(id: String): Triple<Int, String, String> {
+    private fun researchDetail(id: String): Triple<Int, String, ByteArray> {
         val d = research.projectDetail(id) ?: return notFound()
         return json(buildJsonObject {
             put("id", d.project.id); put("title", d.project.title); put("status", d.project.status)
@@ -445,7 +467,7 @@ class LocalHttpServer(
         })
     }
 
-    private fun gamification(): Triple<Int, String, String> {
+    private fun gamification(): Triple<Int, String, ByteArray> {
         return json(buildJsonObject {
             put("stats", buildJsonObject {
                 put("xp_total", 0); put("level", 1); put("streak_current", 0); put("streak_best", 0)

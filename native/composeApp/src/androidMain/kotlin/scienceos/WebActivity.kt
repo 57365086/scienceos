@@ -6,10 +6,12 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
 
 /** Web 版入口：本地 HTTP 服务 + WebView 加载 Web 前端（与桌面/服务器同款界面）。 */
 class WebActivity : ComponentActivity() {
     private var server: LocalHttpServer? = null
+    private lateinit var web: WebView
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -24,16 +26,24 @@ class WebActivity : ComponentActivity() {
         srv.start()
         server = srv
 
-        val web = WebView(this)
+        web = WebView(this)
         web.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
             cacheMode = WebSettings.LOAD_DEFAULT
             mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+            textZoom = 100
         }
         web.webViewClient = WebViewClient()
         web.loadUrl("http://127.0.0.1:${srv.port}/")
         setContentView(web)
+
+        // Android 返回键：优先回退 WebView 历史，否则退出
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (web.canGoBack()) web.goBack() else { isEnabled = false; onBackPressedDispatcher.onBackPressed() }
+            }
+        })
     }
 
     override fun onDestroy() {

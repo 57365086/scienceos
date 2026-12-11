@@ -1375,6 +1375,7 @@ async function selectTask(id) {
 // ---------- boot ----------
 async function boot() {
   initTheme();
+  initMobileNav();
   try {
     await api('GET', '/health');
     connStatus.textContent = '已连接';
@@ -1384,6 +1385,19 @@ async function boot() {
   }
   window.addEventListener('hashchange', render);
   await render();
+}
+
+// 移动端抽屉导航：汉堡开合、点链接/遮罩关闭
+function initMobileNav() {
+  const sidebar = document.getElementById('sidebar');
+  const backdrop = document.getElementById('backdrop');
+  const menuBtn = document.getElementById('menu-btn');
+  if (!sidebar || !backdrop || !menuBtn) return;
+  const close = () => { sidebar.classList.remove('open'); backdrop.hidden = true; };
+  const open = () => { sidebar.classList.add('open'); backdrop.hidden = false; };
+  menuBtn.addEventListener('click', () => { sidebar.classList.contains('open') ? close() : open(); });
+  backdrop.addEventListener('click', close);
+  sidebar.querySelectorAll('a').forEach((a) => a.addEventListener('click', close));
 }
 
 boot();
