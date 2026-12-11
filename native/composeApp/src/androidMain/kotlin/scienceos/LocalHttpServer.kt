@@ -164,10 +164,7 @@ class LocalHttpServer(
         put("id", id); put("code", code); put("name", name); put("name_en", nameEn ?: "")
     }
 
-    private fun listWrapper(arr: List<JsonObject>): JsonObject = buildJsonObject {
-        put("value", buildJsonArray { arr.forEach { add(it) } })
-        put("Count", arr.size)
-    }
+    private fun arr(list: List<JsonObject>): JsonArray = buildJsonArray { list.forEach { add(it) } }
 
     private fun api(method: String, p: String, query: String, body: String): Triple<Int, String, ByteArray> {
         val seg = p.split('/').filter { it.isNotEmpty() }
@@ -187,7 +184,7 @@ class LocalHttpServer(
                     while (c.moveToNext()) l.add(subjectJson(c.getString(0), c.getString(1), c.getString(2), c.str(3)))
                     l
                 }
-                return json(listWrapper(subs))
+                return jsonArr(arr(subs))
             }
 
             // ---- courses ----
@@ -204,7 +201,7 @@ class LocalHttpServer(
                     while (c.moveToNext()) l.add(courseJson(c.getString(0), c.str(1), c.getString(2), c.str(3), c.str(4), c.str(5)))
                     l
                 }
-                return json(listWrapper(list))
+                return jsonArr(arr(list))
             }
 
             // ---- course detail ----
@@ -223,7 +220,7 @@ class LocalHttpServer(
                     })
                     l
                 }
-                return json(listWrapper(list))
+                return jsonArr(arr(list))
             }
 
             // ---- graph ----
@@ -232,7 +229,7 @@ class LocalHttpServer(
 
             // ---- review ----
             p == "reviews/due" -> return reviewsDue()
-            p == "knowledge-points" -> return json(listWrapper(emptyList()))
+            p == "knowledge-points" -> return jsonArr(buildJsonArray { })
 
             // ---- focus ----
             p == "focus-tasks" && method == "GET" -> return focusList()
@@ -250,25 +247,42 @@ class LocalHttpServer(
 
             // ---- gamification / notifications / planner ----
             p == "gamification/overview" -> return gamification()
-            p == "notifications" || p == "planner/today" -> return json(listWrapper(emptyList()))
+            p == "notifications" -> return jsonArr(buildJsonArray { })
+            p == "planner/today" -> return json(buildJsonObject {
+                put("id", ""); put("plan_date", ""); put("available_minutes", 0); put("status", "ACTIVE")
+                put("tasks", buildJsonArray { })
+            })
             p == "ai" -> return json(buildJsonObject {
                 put("config", buildJsonObject { put("configured", false) })
                 put("usage", buildJsonObject { put("prompt", 0); put("completion", 0) })
             })
-            p == "providers" -> return json(buildJsonObject {
-                put("value", buildJsonArray { add(buildJsonObject { put("id", "bilibili"); put("name", "哔哩哔哩 Bilibili") }) })
-                put("Count", 1)
+            p == "providers" -> return jsonArr(buildJsonArray {
+                add(buildJsonObject { put("id", "bilibili"); put("name", "哔哩哔哩 Bilibili") })
             })
-            p == "imports" -> return json(listWrapper(emptyList()))
+            p == "imports" -> return jsonArr(buildJsonArray { })
 
             // ---- 其余降级 ----
-            else -> return json(listWrapper(emptyList()))
+            else -> return jsonArr(buildJsonArray { })
         }
     }
 
     private fun dashboard(): Triple<Int, String, ByteArray> {
         val courseCount = db.countCourses()
         val kpCount = review.listKnowledgePoints().size
+        val progress = db.readableDatabase.rawQuery(
+            "SELECT c.id, c.title, " +
+                "(SELECT COUNT(*) FROM chapters ch WHERE ch.course_id = c.id) AS chs, " +
+                "(SELECT COUNT(*) FROM course_kps kp WHERE kp.course_id = c.id) AS kps " +
+                "FROM courses c WHERE c.id IN (SELECT course_id FROM chapters) OR c.id IN (SELECT course_id FROM course_kps)",
+            null
+        ).use { c ->
+            val l = mutableListOf<JsonObject>()
+            while (c.moveToNext()) l.add(buildJsonObject {
+                put("course_id", c.getString(0)); put("title", c.getString(1))
+                put("chapters", c.getInt(2)); put("knowledge_points", c.getInt(3))
+            })
+            l
+        }
         val o = buildJsonObject {
             put("user", buildJsonObject {
                 put("id", "user-default"); put("username", "learner"); put("display_name", "ScienceOS Learner")
@@ -277,6 +291,8 @@ class LocalHttpServer(
             put("streak_days", 0); put("total_focused_seconds", 0); put("total_completed_tasks", 0)
             put("course_count", courseCount); put("knowledge_point_count", kpCount)
             put("active_task", JsonNull); put("current_course", JsonNull)
+            put("recent_events", buildJsonArray { })
+            put("course_progress", arr(progress))
         }
         return json(o)
     }
@@ -351,18 +367,35 @@ class LocalHttpServer(
 
     private fun curriculum(): Triple<Int, String, ByteArray> {
         val subs = db.readableDatabase.rawQuery("SELECT id, code, name, name_en FROM subjects ORDER BY code", null).use { c ->
-            val l = mutableListOf<Pair<String, String>>()
-            while (c.moveToNext()) l.add(c.getString(0) to c.getString(1))
+            val l = mutableListOf<Pair<String, JsonObject>>()
+            while (c.moveToNext()) l.add(c.getString(0) to subjectJson(c.getString(0), c.getString(1), c.getString(2), c.str(3)))
             l
         }
         val arr = buildJsonArray {
-            for ((sid, code) in subs) {
-                val name = db.subjectName(sid) ?: ""
+            for ((sid, subj) in subs) {
+                val cats = db.readableDatabase.rawQuery(
+                    "SELECT DISTINCT category, academic_level FROM courses WHERE subject_id = ? ORDER BY category",
+                    arrayOf(sid)
+                ).use { c ->
+                    val l = mutableListOf<Pair<String, String>>()
+                    while (c.moveToNext()) l.add((c.str(0) ?: "") to (c.str(1) ?: ""))
+                    l
+                }
                 add(buildJsonObject {
-                    put("id", sid); put("code", code); put("name", name)
-                    put("courses", buildJsonArray {
-                        db.readableDatabase.rawQuery("SELECT id, subject_id, title, description, academic_level, category FROM courses WHERE subject_id = ? ORDER BY title", arrayOf(sid)).use { c2 ->
-                            while (c2.moveToNext()) add(courseJson(c2.getString(0), c2.str(1), c2.getString(2), c2.str(3), c2.str(4), c2.str(5)))
+                    put("subject", subj)
+                    put("categories", buildJsonArray {
+                        for ((cat, level) in cats) {
+                            add(buildJsonObject {
+                                put("category", cat); put("academic_level", level)
+                                put("courses", buildJsonArray {
+                                    db.readableDatabase.rawQuery(
+                                        "SELECT id, subject_id, title, description, academic_level, category FROM courses WHERE subject_id = ? AND category = ? ORDER BY title",
+                                        arrayOf(sid, cat)
+                                    ).use { c2 ->
+                                        while (c2.moveToNext()) add(courseJson(c2.getString(0), c2.str(1), c2.getString(2), c2.str(3), c2.str(4), c2.str(5)))
+                                    }
+                                })
+                            })
                         }
                     })
                 })
@@ -415,15 +448,14 @@ class LocalHttpServer(
         val arr = buildJsonArray {
             due.forEach { r ->
                 add(buildJsonObject {
-                    put("id", r.id); put("knowledge_point_id", r.knowledgePointId); put("name", r.name)
-                    put("definition", if (r.definition == null) JsonNull else JsonPrimitive(r.definition))
-                    put("formula_latex", if (r.formulaLatex == null) JsonNull else JsonPrimitive(r.formulaLatex))
-                    put("stability_days", r.stabilityDays); put("difficulty", r.difficulty); put("review_count", r.reviewCount)
-                    put("mastery_overall", r.masteryOverall)
+                    put("knowledge_point_id", r.knowledgePointId)
+                    put("knowledge_point_name", r.name)
+                    put("current_retrievability", 1.0)
+                    put("mastery", buildJsonObject { put("overall", r.masteryOverall) })
                 })
             }
         }
-        return json(buildJsonObject { put("value", arr); put("Count", due.size) })
+        return jsonArr(arr)
     }
 
     private fun focusJson(t: FocusTask): JsonObject = buildJsonObject {
@@ -434,10 +466,9 @@ class LocalHttpServer(
     }
 
     private fun focusList(): Triple<Int, String, ByteArray> {
-        // 简化：只返回 active（如有）；列表暂无持久化分页
         val t = focus.activeTask()
         val arr = buildJsonArray { if (t != null) add(focusJson(t)) }
-        return json(buildJsonObject { put("value", arr); put("Count", if (t == null) 0 else 1) })
+        return jsonArr(arr)
     }
 
     private fun focusCreate(body: String): Triple<Int, String, ByteArray> {
@@ -467,7 +498,7 @@ class LocalHttpServer(
                 put("research_question", JsonNull)
             }) }
         }
-        return json(buildJsonObject { put("value", arr); put("Count", projects.size) })
+        return jsonArr(arr)
     }
 
     private fun researchCreate(body: String): Triple<Int, String, ByteArray> {
@@ -494,7 +525,13 @@ class LocalHttpServer(
             })
             put("progress_to_next_level", buildJsonObject { put("current_xp", 0); put("next_level_xp", 100); put("percent", 0) })
             put("subject_stats", buildJsonArray { })
-            put("achievements", buildJsonObject { put("unlocked", buildJsonArray { }) })
+            put("heatmap", buildJsonObject { })
+            put("achievements", buildJsonObject {
+                put("unlocked", buildJsonArray { })
+                put("locked", buildJsonArray { })
+            })
+            put("weekly_challenge", buildJsonObject { put("percent", 0); put("earned_xp", 0); put("target_xp", 0) })
+            put("monthly_challenge", buildJsonObject { put("percent", 0); put("earned_xp", 0); put("target_xp", 0) })
         })
     }
 
