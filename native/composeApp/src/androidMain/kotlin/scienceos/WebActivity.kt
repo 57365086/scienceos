@@ -1,7 +1,10 @@
 package scienceos
 
 import android.annotation.SuppressLint
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
+import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -11,18 +14,20 @@ import androidx.activity.OnBackPressedCallback
 /** Web 版入口：本地 HTTP 服务 + WebView 加载 Web 前端（与桌面/服务器同款界面）。 */
 class WebActivity : ComponentActivity() {
     private var server: LocalHttpServer? = null
+    private var db: LocalDb? = null
     private lateinit var web: WebView
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        val db = LocalDb(applicationContext)
-        val focus = FocusStore(db)
-        val review = ReviewStore(db)
-        val graph = GraphStore(db)
-        val research = ResearchStore(db)
-        val srv = LocalHttpServer(applicationContext, db, focus, review, graph, research)
+        val database = LocalDb(applicationContext)
+        db = database
+        val focus = FocusStore(database)
+        val review = ReviewStore(database)
+        val graph = GraphStore(database)
+        val research = ResearchStore(database)
+        val srv = LocalHttpServer(applicationContext, database, focus, review, graph, research)
         srv.start()
         server = srv
 
@@ -31,8 +36,9 @@ class WebActivity : ComponentActivity() {
             javaScriptEnabled = true
             domStorageEnabled = true
             cacheMode = WebSettings.LOAD_DEFAULT
-            mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
             textZoom = 100
+            allowFileAccess = false
+            allowContentAccess = false
             // 关闭 WebView 强制深色，避免把页面已有的深色主题二次压暗导致按钮发黑
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
                 forceDark = WebSettings.FORCE_DARK_OFF
@@ -41,7 +47,19 @@ class WebActivity : ComponentActivity() {
                 isAlgorithmicDarkeningAllowed = false
             }
         }
-        web.webViewClient = WebViewClient()
+        web.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                val uri: Uri = request.url
+                val host = uri.host
+                if (host == "127.0.0.1" || host == "localhost") return false
+                // 外部链接（如教材官网）交给系统浏览器，不在 WebView 内打开
+                try {
+                    startActivity(Intent(Intent.ACTION_VIEW, uri))
+                } catch (_: Exception) {
+                }
+                return true
+            }
+        }
         web.loadUrl("http://127.0.0.1:${srv.port}/")
         setContentView(web)
 
@@ -55,6 +73,8 @@ class WebActivity : ComponentActivity() {
 
     override fun onDestroy() {
         server?.stop()
+        try { web.destroy() } catch (_: Exception) {}
+        try { db?.close() } catch (_: Exception) {}
         super.onDestroy()
     }
 }

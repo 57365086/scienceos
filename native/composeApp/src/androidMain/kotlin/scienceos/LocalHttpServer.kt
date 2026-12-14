@@ -1,7 +1,11 @@
 package scienceos
 
 import android.content.Context
+import android.util.Log
 import kotlinx.serialization.json.*
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
+import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.URLDecoder
@@ -10,6 +14,8 @@ import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 import java.util.UUID
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 import kotlin.concurrent.thread
 
 /**
@@ -26,23 +32,37 @@ class LocalHttpServer(
     private val research: ResearchStore,
 ) {
     private var server: ServerSocket? = null
+    private var executor: ExecutorService? = null
     val port: Int get() = server?.localPort ?: -1
 
     fun start() {
         if (server != null) return
-        server = ServerSocket(0)
+        // 只绑定回环地址，避免局域网内其它设备访问本机 API（数据无鉴权）。
+        server = ServerSocket(0, 50, InetAddress.getLoopbackAddress())
+        executor = Executors.newFixedThreadPool(8) { r -> Thread(r, "scienceos-http").apply { isDaemon = true } }
         thread(isDaemon = true) { runLoop() }
     }
 
     fun stop() {
         try { server?.close() } catch (_: Exception) {}
         server = null
+        executor?.shutdownNow()
+        executor = null
     }
 
     private fun runLoop() {
         while (true) {
             val s = try { server?.accept() } catch (_: Exception) { break } ?: break
-            thread(isDaemon = true) { handle(s) }
+            val pool = executor
+            if (pool == null) {
+                try { s.close() } catch (_: Exception) {}
+                break
+            }
+            try {
+                pool.execute { handle(s) }
+            } catch (_: Exception) {
+                try { s.close() } catch (_: Exception) {}
+            }
         }
     }
 
@@ -55,41 +75,89 @@ class LocalHttpServer(
     private fun handle(socket: Socket) {
         socket.use { s ->
             try {
-                val reader = s.getInputStream().bufferedReader()
-                val requestLine = reader.readLine() ?: return
+                s.soTimeout = 15000
+                val input = s.getInputStream()
+                val headerText = readHeaders(input) ?: return
+                val lines = headerText.split("\r\n")
+                val requestLine = lines.firstOrNull() ?: return
                 val parts = requestLine.split(' ')
                 if (parts.size < 2) return
                 val method = parts[0]
                 val rawPath = parts[1]
+
                 var contentLength = 0
-                while (true) {
-                    val line = reader.readLine() ?: break
-                    if (line.isEmpty()) break
+                for (line in lines.drop(1)) {
                     if (line.startsWith("Content-Length:", ignoreCase = true)) {
                         contentLength = line.substringAfter(':').trim().toIntOrNull() ?: 0
                     }
                 }
-                var body = ""
-                if ((method == "POST" || method == "PATCH") && contentLength > 0) {
-                    val buf = CharArray(contentLength)
-                    reader.read(buf)
-                    body = buf.concatToString()
+                if (contentLength < 0 || contentLength > MAX_BODY_BYTES) {
+                    writeResponse(s, 413, "application/json", "{\"error\":\"payload too large\"}".toByteArray())
+                    return
                 }
+                // 按字节精确读取 body（Content-Length 是字节数），再按 UTF-8 解码。
+                val bodyBytes = if (contentLength > 0) readFully(input, contentLength) else ByteArray(0)
+                val body = String(bodyBytes, Charsets.UTF_8)
 
-                val (status, contentType, bytes) = route(method, rawPath, body)
-                val out = s.getOutputStream()
-                val reason = if (status == 200) "OK" else if (status == 404) "Not Found" else "Error"
-                out.write("HTTP/1.1 $status $reason\r\n".toByteArray())
-                out.write("Content-Type: $contentType\r\n".toByteArray())
-                out.write("Content-Length: ${bytes.size}\r\n".toByteArray())
-                out.write("Connection: close\r\n".toByteArray())
-                out.write("Access-Control-Allow-Origin: *\r\n".toByteArray())
-                out.write("\r\n".toByteArray())
-                out.write(bytes)
-                out.flush()
-            } catch (_: Exception) {
+                val result = try {
+                    route(method, rawPath, body)
+                } catch (e: Exception) {
+                    Log.e(TAG, "request failed: $method $rawPath", e)
+                    Triple(500, "application/json", "{\"error\":\"internal server error\"}".toByteArray())
+                }
+                writeResponse(s, result.first, result.second, result.third)
+            } catch (e: Exception) {
+                Log.w(TAG, "connection failed: ${e.message}")
             }
         }
+    }
+
+    /** 读取请求行 + 头部，直到空行（\r\n\r\n）；超过上限返回 null。 */
+    private fun readHeaders(input: InputStream): String? {
+        val out = ByteArrayOutputStream()
+        var state = 0
+        while (true) {
+            val b = input.read()
+            if (b < 0) return null
+            out.write(b)
+            if (out.size() > MAX_HEADER_BYTES) return null
+            state = when {
+                b == '\r'.code -> if (state == 2) 3 else 1
+                b == '\n'.code -> if (state == 1) 2 else if (state == 3) 4 else 0
+                else -> 0
+            }
+            if (state == 4) break
+        }
+        return String(out.toByteArray(), Charsets.UTF_8)
+    }
+
+    private fun readFully(input: InputStream, length: Int): ByteArray {
+        val buf = ByteArray(length)
+        var off = 0
+        while (off < length) {
+            val n = input.read(buf, off, length - off)
+            if (n < 0) break
+            off += n
+        }
+        return if (off == length) buf else buf.copyOf(off)
+    }
+
+    private fun writeResponse(s: Socket, status: Int, contentType: String, bytes: ByteArray) {
+        val reason = when (status) {
+            200 -> "OK"
+            404 -> "Not Found"
+            413 -> "Payload Too Large"
+            500 -> "Internal Server Error"
+            else -> "Error"
+        }
+        val out = s.getOutputStream()
+        out.write("HTTP/1.1 $status $reason\r\n".toByteArray())
+        out.write("Content-Type: $contentType\r\n".toByteArray())
+        out.write("Content-Length: ${bytes.size}\r\n".toByteArray())
+        out.write("Connection: close\r\n".toByteArray())
+        out.write("\r\n".toByteArray())
+        out.write(bytes)
+        out.flush()
     }
 
     // 返回 (status, contentType, body)
@@ -115,16 +183,22 @@ class LocalHttpServer(
     }
 
     private fun katexAsset(sub: String): Triple<Int, String, ByteArray> {
+        val decoded = try { URLDecoder.decode(sub, "UTF-8") } catch (_: Exception) { return notFound() }
+        // 白名单校验：只允许字母数字、/、.、-、_，拒绝目录穿越与绝对路径。
+        if (decoded.isEmpty() || decoded.contains("..") || decoded.startsWith("/") ||
+            decoded.contains("\\") || decoded.any { it == '\u0000' || it.isWhitespace() }
+        ) return notFound()
+        if (!decoded.all { it.isLetterOrDigit() || it == '/' || it == '.' || it == '-' || it == '_' }) return notFound()
         val mime = when {
-            sub.endsWith(".css") -> "text/css"
-            sub.endsWith(".js") -> "application/javascript"
-            sub.endsWith(".woff2") -> "font/woff2"
-            sub.endsWith(".woff") -> "font/woff"
-            sub.endsWith(".ttf") -> "font/ttf"
+            decoded.endsWith(".css") -> "text/css"
+            decoded.endsWith(".js") -> "application/javascript"
+            decoded.endsWith(".woff2") -> "font/woff2"
+            decoded.endsWith(".woff") -> "font/woff"
+            decoded.endsWith(".ttf") -> "font/ttf"
             else -> "application/octet-stream"
         }
-        val name = "web/katex/$sub"
-        val binary = sub.endsWith(".woff2") || sub.endsWith(".woff") || sub.endsWith(".ttf")
+        val name = "web/katex/$decoded"
+        val binary = decoded.endsWith(".woff2") || decoded.endsWith(".woff") || decoded.endsWith(".ttf")
         return if (binary) assetBytes(name, mime) else asset(name, mime)
     }
 
@@ -150,7 +224,7 @@ class LocalHttpServer(
     private fun ok(body: String) = Triple(200, "application/json", body.toByteArray())
     private fun notFound() = Triple(404, "application/json", "{\"error\":\"not found\"}".toByteArray())
 
-    private fun courseJson(id: String, subjectId: String?, title: String, desc: String?, level: String?, category: String?): JsonObject = buildJsonObject {
+    private fun courseJson(id: String, subjectId: String?, title: String, desc: String?, level: String?, category: String?, difficulty: Int? = null): JsonObject = buildJsonObject {
         val now = isoNow()
         put("id", id); put("subject_id", subjectId ?: ""); put("title", title)
         put("description", desc ?: ""); put("academic_level", level ?: "")
@@ -158,7 +232,8 @@ class LocalHttpServer(
         put("created_at", now); put("updated_at", now); put("version", 1)
         put("category", category ?: ""); put("kind", "CURRICULUM")
         put("objectives", JsonNull); put("prerequisites_json", JsonNull)
-        put("estimated_hours", JsonNull); put("difficulty", JsonNull)
+        put("estimated_hours", JsonNull)
+        put("difficulty", if (difficulty == null) JsonNull else JsonPrimitive(difficulty))
     }
 
     private fun subjectJson(id: String, code: String, name: String, nameEn: String?): JsonObject = buildJsonObject {
@@ -198,11 +273,11 @@ class LocalHttpServer(
                 if (params["subject"] != null) { where.add("subject_id = ?"); args.add(params["subject"]!!) }
                 val q = params["q"]
                 if (q != null) { where.add("title LIKE ?"); args.add("%$q%") }
-                val sql = "SELECT id, subject_id, title, description, academic_level, category FROM courses" +
+                val sql = "SELECT id, subject_id, title, description, academic_level, category, difficulty FROM courses" +
                     (if (where.isNotEmpty()) " WHERE " + where.joinToString(" AND ") else "") + " ORDER BY title"
                 val list = db.readableDatabase.rawQuery(sql, args.toTypedArray()).use { c ->
                     val l = mutableListOf<JsonObject>()
-                    while (c.moveToNext()) l.add(courseJson(c.getString(0), c.str(1), c.getString(2), c.str(3), c.str(4), c.str(5)))
+                    while (c.moveToNext()) l.add(courseJson(c.getString(0), c.str(1), c.getString(2), c.str(3), c.str(4), c.str(5), if (c.isNull(6)) null else c.getInt(6)))
                     l
                 }
                 return jsonArr(arr(list))
@@ -315,7 +390,7 @@ class LocalHttpServer(
     }
 
     private fun courseDetail(id: String): Triple<Int, String, ByteArray> {
-        val c = db.readableDatabase.rawQuery("SELECT id, subject_id, title, description, academic_level, category FROM courses WHERE id = ?", arrayOf(id)).use { cur ->
+        val c = db.readableDatabase.rawQuery("SELECT id, subject_id, title, description, academic_level, category, difficulty FROM courses WHERE id = ?", arrayOf(id)).use { cur ->
             if (cur.moveToFirst()) cur else null
         } ?: return notFound()
         val title = c.getString(2)
@@ -370,7 +445,7 @@ class LocalHttpServer(
             })
             l
         }
-        val base = courseJson(c.getString(0), subjectId, title, c.str(3), c.str(4), c.str(5))
+        val base = courseJson(c.getString(0), subjectId, title, c.str(3), c.str(4), c.str(5), if (c.isNull(6)) null else c.getInt(6))
         val o = buildJsonObject {
             base.forEach { (k, v) -> put(k, v) }
             put("subject", if (subj == null) JsonNull else subj)
@@ -406,10 +481,10 @@ class LocalHttpServer(
                                 put("category", cat); put("academic_level", level)
                                 put("courses", buildJsonArray {
                                     db.readableDatabase.rawQuery(
-                                        "SELECT id, subject_id, title, description, academic_level, category FROM courses WHERE subject_id = ? AND category = ? ORDER BY title",
+                                        "SELECT id, subject_id, title, description, academic_level, category, difficulty FROM courses WHERE subject_id = ? AND category = ? ORDER BY title",
                                         arrayOf(sid, cat)
                                     ).use { c2 ->
-                                        while (c2.moveToNext()) add(courseJson(c2.getString(0), c2.str(1), c2.getString(2), c2.str(3), c2.str(4), c2.str(5)))
+                                        while (c2.moveToNext()) add(courseJson(c2.getString(0), c2.str(1), c2.getString(2), c2.str(3), c2.str(4), c2.str(5), if (c2.isNull(6)) null else c2.getInt(6)))
                                     }
                                 })
                             })
@@ -492,12 +567,17 @@ class LocalHttpServer(
 
     private fun reviewsDue(): Triple<Int, String, ByteArray> {
         val due = review.dueReviews()
+        val now = System.currentTimeMillis()
         val arr = buildJsonArray {
             due.forEach { r ->
+                val retrievability = if (r.lastReview == null) 1.0 else {
+                    val elapsedDays = ((now - r.lastReview) / 86400000.0).coerceAtLeast(0.0)
+                    Math.exp(-elapsedDays / r.stabilityDays.coerceAtLeast(0.1)).coerceIn(0.0, 1.0)
+                }
                 add(buildJsonObject {
                     put("knowledge_point_id", r.knowledgePointId)
                     put("knowledge_point_name", r.name)
-                    put("current_retrievability", 1.0)
+                    put("current_retrievability", retrievability)
                     put("mastery", buildJsonObject { put("overall", r.masteryOverall) })
                 })
             }
@@ -515,8 +595,7 @@ class LocalHttpServer(
     }
 
     private fun focusList(): Triple<Int, String, ByteArray> {
-        val t = focus.activeTask()
-        val arr = buildJsonArray { if (t != null) add(focusJson(t)) }
+        val arr = buildJsonArray { focus.listTasks().forEach { add(focusJson(it)) } }
         return jsonArr(arr)
     }
 
@@ -553,13 +632,34 @@ class LocalHttpServer(
     private fun researchCreate(body: String): Triple<Int, String, ByteArray> {
         val title = extractJson(body, "title") ?: "项目"
         val q = extractJson(body, "research_question") ?: ""
+        val subjectIds = extractJsonArray(body, "subject_ids")
+        val kpIds = extractJsonArray(body, "knowledge_point_ids")
         val p = research.createProject(title, q)
+        if (subjectIds.isNotEmpty() || kpIds.isNotEmpty()) {
+            val sj = buildJsonArray { subjectIds.forEach { add(it) } }.toString()
+            val kj = buildJsonArray { kpIds.forEach { add(it) } }.toString()
+            db.writableDatabase.execSQL(
+                "UPDATE research_projects SET subject_ids_json = ?, knowledge_point_ids_json = ? WHERE id = ?",
+                arrayOf<Any?>(sj, kj, p.id)
+            )
+        }
         return json(buildJsonObject { put("id", p.id); put("title", p.title); put("status", p.status) })
+    }
+
+    private fun parseStringList(text: String?): List<String> {
+        if (text.isNullOrBlank()) return emptyList()
+        return try {
+            val el = Json.parseToJsonElement(text)
+            if (el !is JsonArray) emptyList()
+            else el.mapNotNull { if (it is JsonPrimitive && it !is JsonNull) it.content else null }
+        } catch (_: Exception) {
+            emptyList()
+        }
     }
 
     private fun researchDetail(id: String): Triple<Int, String, ByteArray> {
         val p = db.readableDatabase.rawQuery(
-            "SELECT id, title, description, research_question, hypothesis, method, results, conclusion, status, progress FROM research_projects WHERE id = ?",
+            "SELECT id, title, description, research_question, hypothesis, method, results, conclusion, status, progress, subject_ids_json, knowledge_point_ids_json FROM research_projects WHERE id = ?",
             arrayOf(id)
         ).use { c -> if (c.moveToFirst()) c else null } ?: return notFound()
         val papers = db.readableDatabase.rawQuery("SELECT id, title, authors, year, journal, doi FROM research_papers WHERE project_id = ?", arrayOf(id)).use { c ->
@@ -583,6 +683,17 @@ class LocalHttpServer(
             })
             l
         }
+        val subjectsJson = parseStringList(p.str(10)).mapNotNull { sid ->
+            val name = db.readableDatabase.rawQuery("SELECT name FROM subjects WHERE id = ?", arrayOf(sid)).use { c -> if (c.moveToFirst()) c.getString(0) else null }
+                ?: return@mapNotNull null
+            buildJsonObject { put("id", sid); put("name", name) }
+        }
+        val kpsJson = parseStringList(p.str(11)).mapNotNull { kid ->
+            val name = db.readableDatabase.rawQuery("SELECT name FROM course_kps WHERE id = ?", arrayOf(kid)).use { c -> if (c.moveToFirst()) c.getString(0) else null }
+                ?: db.readableDatabase.rawQuery("SELECT name FROM knowledge_points WHERE id = ?", arrayOf(kid)).use { c -> if (c.moveToFirst()) c.getString(0) else null }
+                ?: return@mapNotNull null
+            buildJsonObject { put("id", kid); put("name", name) }
+        }
         return json(buildJsonObject {
             put("id", p.getString(0)); put("title", p.getString(1))
             put("description", if (p.isNull(2)) JsonNull else JsonPrimitive(p.getString(2)))
@@ -592,8 +703,8 @@ class LocalHttpServer(
             put("results", if (p.isNull(6)) JsonNull else JsonPrimitive(p.getString(6)))
             put("conclusion", if (p.isNull(7)) JsonNull else JsonPrimitive(p.getString(7)))
             put("status", p.getString(8)); put("progress", p.getDouble(9))
-            put("subjects", buildJsonArray { })
-            put("knowledge_points", buildJsonArray { })
+            put("subjects", buildJsonArray { subjectsJson.forEach { add(it) } })
+            put("knowledge_points", buildJsonArray { kpsJson.forEach { add(it) } })
             put("papers", buildJsonArray { papers.forEach { add(it) } })
             put("records", buildJsonArray { records.forEach { add(it) } })
         })
@@ -625,11 +736,11 @@ class LocalHttpServer(
         })
         val like = "%$q%"
         val courses = db.readableDatabase.rawQuery(
-            "SELECT id, subject_id, title, description, academic_level, category FROM courses WHERE title LIKE ? ORDER BY title LIMIT 20",
+            "SELECT id, subject_id, title, description, academic_level, category, difficulty FROM courses WHERE title LIKE ? ORDER BY title LIMIT 20",
             arrayOf(like)
         ).use { c ->
             val l = mutableListOf<JsonObject>()
-            while (c.moveToNext()) l.add(courseJson(c.getString(0), c.str(1), c.getString(2), c.str(3), c.str(4), c.str(5)))
+            while (c.moveToNext()) l.add(courseJson(c.getString(0), c.str(1), c.getString(2), c.str(3), c.str(4), c.str(5), if (c.isNull(6)) null else c.getInt(6)))
             l
         }
         val kps = db.readableDatabase.rawQuery(
@@ -655,12 +766,13 @@ class LocalHttpServer(
         }
         val level = extractJson(body, "academic_level")
         val desc = extractJson(body, "description")
+        val difficulty = extractJson(body, "difficulty")?.toIntOrNull()?.coerceIn(1, 5)
         val id = UUID.randomUUID().toString()
         db.writableDatabase.execSQL(
-            "INSERT INTO courses (id, subject_id, title, academic_level, category, kind, description) VALUES (?,?,?,?,?,?,?)",
-            arrayOf<Any?>(id, subjectId, title, level, null, "USER", desc)
+            "INSERT INTO courses (id, subject_id, title, academic_level, category, kind, description, difficulty) VALUES (?,?,?,?,?,?,?,?)",
+            arrayOf<Any?>(id, subjectId, title, level, null, "USER", desc, difficulty)
         )
-        return json(courseJson(id, subjectId, title, desc, level, null))
+        return json(courseJson(id, subjectId, title, desc, level, null, difficulty))
     }
 
     private fun addChapter(courseId: String, body: String): Triple<Int, String, ByteArray> {
@@ -816,11 +928,16 @@ class LocalHttpServer(
 
     private fun generateNotifications(): Triple<Int, String, ByteArray> {
         val goal = getSetting("daily_goal_minutes")?.toIntOrNull() ?: 30
-        val id = UUID.randomUUID().toString()
-        db.writableDatabase.execSQL(
-            "INSERT INTO notifications (id, type, title, body, action_type, status) VALUES (?,?,?,?,?,?)",
-            arrayOf<Any?>(id, "daily", "每日学习提醒", "今日已专注 0 分钟，目标 $goal 分钟。", "START_NOW", "UNREAD")
-        )
+        val exists = db.readableDatabase.rawQuery(
+            "SELECT id FROM notifications WHERE type = 'daily' AND status = 'UNREAD' LIMIT 1", null
+        ).use { it.moveToFirst() }
+        if (!exists) {
+            val id = UUID.randomUUID().toString()
+            db.writableDatabase.execSQL(
+                "INSERT INTO notifications (id, type, title, body, action_type, status) VALUES (?,?,?,?,?,?)",
+                arrayOf<Any?>(id, "daily", "每日学习提醒", "今日已专注 0 分钟，目标 $goal 分钟。", "START_NOW", "UNREAD")
+            )
+        }
         return jsonArr(buildJsonArray { })
     }
 
@@ -843,22 +960,33 @@ class LocalHttpServer(
         return m
     }
 
-    private fun extractJson(body: String, key: String): String? {
-        val idx = body.indexOf("\"$key\"")
-        if (idx < 0) return null
-        val colon = body.indexOf(':', idx)
-        if (colon < 0) return null
-        var i = colon + 1
-        while (i < body.length && body[i].isWhitespace()) i++
-        if (i < body.length && body[i] == '"') {
-            val end = body.indexOf('"', i + 1)
-            return if (end < 0) null else body.substring(i + 1, end)
+    private fun jsonObjectOf(body: String): JsonObject? {
+        if (body.isBlank()) return null
+        return try {
+            Json.parseToJsonElement(body).jsonObject
+        } catch (_: Exception) {
+            null
         }
-        if (i + 4 <= body.length && body.substring(i, i + 4) == "true") return "true"
-        if (i + 5 <= body.length && body.substring(i, i + 5) == "false") return "false"
-        // 数字
-        val start = i
-        while (i < body.length && (body[i].isDigit() || body[i] == '.' || body[i] == '-')) i++
-        return if (i > start) body.substring(start, i) else null
+    }
+
+    private fun extractJson(body: String, key: String): String? {
+        val el = jsonObjectOf(body)?.get(key) ?: return null
+        return when {
+            el is JsonNull -> null
+            el is JsonPrimitive -> el.content
+            else -> null
+        }
+    }
+
+    private fun extractJsonArray(body: String, key: String): List<String> {
+        val el = jsonObjectOf(body)?.get(key) ?: return emptyList()
+        if (el !is JsonArray) return emptyList()
+        return el.mapNotNull { if (it is JsonPrimitive && it !is JsonNull) it.content else null }
+    }
+
+    companion object {
+        private const val TAG = "ScienceOS"
+        private const val MAX_HEADER_BYTES = 16 * 1024
+        private const val MAX_BODY_BYTES = 1024 * 1024
     }
 }

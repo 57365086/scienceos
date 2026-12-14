@@ -5,67 +5,97 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import java.util.UUID
 
-/** 本地数据库（自包含）。v7：课程树 + 番茄 + 复习 + 图谱 + 科研 + 教材 + 课程内容 + 计划/设置/通知。 */
-class LocalDb(context: Context) : SQLiteOpenHelper(context, "scienceos.db", null, 7) {
+/**
+ * 本地数据库（自包含）。
+ * 版本迁移采用「增量补齐」策略：升级时只创建缺失的表/列并幂等补齐种子数据，
+ * 绝不再 DROP 表，从而保留用户的番茄记录、复习进度、科研项目与设置。
+ */
+class LocalDb(context: Context) : SQLiteOpenHelper(context, "scienceos.db", null, 8) {
+
     override fun onCreate(db: SQLiteDatabase) {
-        db.execSQL("CREATE TABLE subjects (id TEXT PRIMARY KEY, code TEXT, name TEXT, name_en TEXT)")
-        db.execSQL(
-            "CREATE TABLE courses (id TEXT PRIMARY KEY, subject_id TEXT, title TEXT, " +
-                "academic_level TEXT, category TEXT, kind TEXT, description TEXT)"
-        )
-        db.execSQL(
-            "CREATE TABLE focus_tasks (id TEXT PRIMARY KEY, title TEXT NOT NULL, " +
-                "planned_duration_seconds INTEGER NOT NULL, actual_duration_seconds INTEGER NOT NULL DEFAULT 0, " +
-                "status TEXT NOT NULL DEFAULT 'NOT_STARTED', started_at INTEGER, last_resumed_at INTEGER, " +
-                "accumulated_seconds INTEGER NOT NULL DEFAULT 0, interrupt_count INTEGER NOT NULL DEFAULT 0, completed_at INTEGER)"
-        )
-        db.execSQL("CREATE TABLE knowledge_points (id TEXT PRIMARY KEY, name TEXT, definition TEXT, formula_latex TEXT)")
-        db.execSQL(
-            "CREATE TABLE review_items (id TEXT PRIMARY KEY, knowledge_point_id TEXT UNIQUE, " +
-                "stability_days REAL, difficulty REAL, retrievability REAL, last_review INTEGER, " +
-                "next_review INTEGER, review_count INTEGER, mastery_json TEXT)"
-        )
-        db.execSQL(
-            "CREATE TABLE graph_edges (source_type TEXT, source_id TEXT, target_type TEXT, target_id TEXT, relation_type TEXT, explanation TEXT)"
-        )
-        db.execSQL(
-            "CREATE TABLE research_projects (id TEXT PRIMARY KEY, title TEXT, description TEXT, " +
-                "research_question TEXT, hypothesis TEXT, method TEXT, results TEXT, conclusion TEXT, " +
-                "status TEXT DEFAULT 'ACTIVE', progress REAL DEFAULT 0)"
-        )
-        db.execSQL(
-            "CREATE TABLE research_papers (id TEXT PRIMARY KEY, project_id TEXT, title TEXT, " +
-                "authors TEXT, year INTEGER, journal TEXT, doi TEXT, abstract TEXT)"
-        )
-        db.execSQL(
-            "CREATE TABLE research_records (id TEXT PRIMARY KEY, project_id TEXT, record_type TEXT, " +
-                "title TEXT, content TEXT, formula_latex TEXT)"
-        )
-        db.execSQL(
-            "CREATE TABLE textbooks (title TEXT, author TEXT, access_type TEXT, license TEXT, official_url TEXT, course_title TEXT)"
-        )
-        db.execSQL("CREATE TABLE chapters (id TEXT PRIMARY KEY, course_id TEXT, title TEXT, position INTEGER)")
-        db.execSQL(
-            "CREATE TABLE course_kps (id TEXT PRIMARY KEY, course_id TEXT, chapter_id TEXT, name TEXT, " +
-                "name_en TEXT, difficulty INTEGER, definition TEXT, formula_latex TEXT, common_mistakes TEXT)"
-        )
-        db.execSQL("CREATE TABLE app_settings (key TEXT PRIMARY KEY, value TEXT)")
-        db.execSQL(
-            "CREATE TABLE plan_tasks (id TEXT PRIMARY KEY, task_type TEXT, ref_id TEXT, title TEXT, " +
-                "estimated_minutes INTEGER, priority INTEGER, priority_reason TEXT, status TEXT, position INTEGER, plan_date TEXT)"
-        )
-        db.execSQL(
-            "CREATE TABLE notifications (id TEXT PRIMARY KEY, type TEXT, title TEXT, body TEXT, action_type TEXT, status TEXT)"
-        )
+        createSchema(db)
         seed(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        for (t in listOf("notifications", "plan_tasks", "app_settings", "course_kps", "chapters", "textbooks", "research_records", "research_papers", "research_projects", "graph_edges", "review_items", "knowledge_points", "focus_tasks", "courses", "subjects")) {
-            db.execSQL("DROP TABLE IF EXISTS $t")
+        createSchema(db)
+        if (oldVersion < 8) {
+            addColumnIfMissing(db, "courses", "difficulty", "INTEGER")
+            addColumnIfMissing(db, "research_projects", "subject_ids_json", "TEXT")
+            addColumnIfMissing(db, "research_projects", "knowledge_point_ids_json", "TEXT")
         }
-        onCreate(db)
+        seed(db)
     }
+
+    private fun addColumnIfMissing(db: SQLiteDatabase, table: String, column: String, type: String) {
+        var exists = false
+        db.rawQuery("PRAGMA table_info($table)", null).use { c ->
+            val nameIdx = c.getColumnIndex("name")
+            while (c.moveToNext()) {
+                if (nameIdx >= 0 && c.getString(nameIdx) == column) {
+                    exists = true
+                    break
+                }
+            }
+        }
+        if (!exists) db.execSQL("ALTER TABLE $table ADD COLUMN $column $type")
+    }
+
+    private fun createSchema(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS subjects (id TEXT PRIMARY KEY, code TEXT, name TEXT, name_en TEXT)")
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS courses (id TEXT PRIMARY KEY, subject_id TEXT, title TEXT, " +
+                "academic_level TEXT, category TEXT, kind TEXT, description TEXT, difficulty INTEGER)"
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS focus_tasks (id TEXT PRIMARY KEY, title TEXT NOT NULL, " +
+                "planned_duration_seconds INTEGER NOT NULL, actual_duration_seconds INTEGER NOT NULL DEFAULT 0, " +
+                "status TEXT NOT NULL DEFAULT 'NOT_STARTED', started_at INTEGER, last_resumed_at INTEGER, " +
+                "accumulated_seconds INTEGER NOT NULL DEFAULT 0, interrupt_count INTEGER NOT NULL DEFAULT 0, completed_at INTEGER)"
+        )
+        db.execSQL("CREATE TABLE IF NOT EXISTS knowledge_points (id TEXT PRIMARY KEY, name TEXT, definition TEXT, formula_latex TEXT)")
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS review_items (id TEXT PRIMARY KEY, knowledge_point_id TEXT UNIQUE, " +
+                "stability_days REAL, difficulty REAL, retrievability REAL, last_review INTEGER, " +
+                "next_review INTEGER, review_count INTEGER, mastery_json TEXT)"
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS graph_edges (source_type TEXT, source_id TEXT, target_type TEXT, target_id TEXT, relation_type TEXT, explanation TEXT)"
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS research_projects (id TEXT PRIMARY KEY, title TEXT, description TEXT, " +
+                "research_question TEXT, hypothesis TEXT, method TEXT, results TEXT, conclusion TEXT, " +
+                "status TEXT DEFAULT 'ACTIVE', progress REAL DEFAULT 0, " +
+                "subject_ids_json TEXT, knowledge_point_ids_json TEXT)"
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS research_papers (id TEXT PRIMARY KEY, project_id TEXT, title TEXT, " +
+                "authors TEXT, year INTEGER, journal TEXT, doi TEXT, abstract TEXT)"
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS research_records (id TEXT PRIMARY KEY, project_id TEXT, record_type TEXT, " +
+                "title TEXT, content TEXT, formula_latex TEXT)"
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS textbooks (title TEXT, author TEXT, access_type TEXT, license TEXT, official_url TEXT, course_title TEXT)"
+        )
+        db.execSQL("CREATE TABLE IF NOT EXISTS chapters (id TEXT PRIMARY KEY, course_id TEXT, title TEXT, position INTEGER)")
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS course_kps (id TEXT PRIMARY KEY, course_id TEXT, chapter_id TEXT, name TEXT, " +
+                "name_en TEXT, difficulty INTEGER, definition TEXT, formula_latex TEXT, common_mistakes TEXT)"
+        )
+        db.execSQL("CREATE TABLE IF NOT EXISTS app_settings (key TEXT PRIMARY KEY, value TEXT)")
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS plan_tasks (id TEXT PRIMARY KEY, task_type TEXT, ref_id TEXT, title TEXT, " +
+                "estimated_minutes INTEGER, priority INTEGER, priority_reason TEXT, status TEXT, position INTEGER, plan_date TEXT)"
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS notifications (id TEXT PRIMARY KEY, type TEXT, title TEXT, body TEXT, action_type TEXT, status TEXT)"
+        )
+    }
+
+    private fun tableEmpty(db: SQLiteDatabase, table: String): Boolean =
+        db.rawQuery("SELECT COUNT(*) FROM $table", null).use { c -> c.moveToFirst() && c.getInt(0) == 0 }
 
     private fun seed(db: SQLiteDatabase) {
         db.beginTransaction()
@@ -79,37 +109,44 @@ class LocalDb(context: Context) : SQLiteOpenHelper(context, "scienceos.db", null
                     arrayOf<Any?>(c.id, c.subjectId, c.title, c.level, c.category, "CURRICULUM", c.description)
                 )
             }
-            for (e in GRAPH_EDGES) {
-                db.execSQL(
-                    "INSERT INTO graph_edges (source_type, source_id, target_type, target_id, relation_type, explanation) VALUES (?,?,?,?,?,?)",
-                    arrayOf<Any?>(e.sourceType, e.sourceId, e.targetType, e.targetId, e.relation, e.explanation)
-                )
+            // 以下种子表没有唯一键：仅在为空时导入，避免升级时重复插入。
+            if (tableEmpty(db, "graph_edges")) {
+                for (e in GRAPH_EDGES) {
+                    db.execSQL(
+                        "INSERT INTO graph_edges (source_type, source_id, target_type, target_id, relation_type, explanation) VALUES (?,?,?,?,?,?)",
+                        arrayOf<Any?>(e.sourceType, e.sourceId, e.targetType, e.targetId, e.relation, e.explanation)
+                    )
+                }
             }
-            for (tb in TEXTBOOK_SEEDS) {
-                db.execSQL(
-                    "INSERT INTO textbooks (title, author, access_type, license, official_url, course_title) VALUES (?,?,?,?,?,?)",
-                    arrayOf<Any?>(tb.title, tb.author, tb.accessType, tb.license, tb.url, tb.courseTitle)
-                )
+            if (tableEmpty(db, "textbooks")) {
+                for (tb in TEXTBOOK_SEEDS) {
+                    db.execSQL(
+                        "INSERT INTO textbooks (title, author, access_type, license, official_url, course_title) VALUES (?,?,?,?,?,?)",
+                        arrayOf<Any?>(tb.title, tb.author, tb.accessType, tb.license, tb.url, tb.courseTitle)
+                    )
+                }
             }
             // 课程内容（微积分分类：极限/连续性/微分/积分）
-            for (cc in CALCULUS_SEEDS) {
-                val courseId = db.rawQuery("SELECT id FROM courses WHERE title = ?", arrayOf(cc.course)).use { c ->
-                    if (c.moveToFirst()) c.getString(0) else null
-                } ?: continue
-                var pos = 1
-                for (ch in cc.chapters) {
-                    val chapterId = UUID.randomUUID().toString()
-                    db.execSQL(
-                        "INSERT INTO chapters (id, course_id, title, position) VALUES (?,?,?,?)",
-                        arrayOf<Any?>(chapterId, courseId, ch.title, pos)
-                    )
-                    for (kp in ch.kps) {
+            if (tableEmpty(db, "chapters")) {
+                for (cc in CALCULUS_SEEDS) {
+                    val courseId = db.rawQuery("SELECT id FROM courses WHERE title = ?", arrayOf(cc.course)).use { c ->
+                        if (c.moveToFirst()) c.getString(0) else null
+                    } ?: continue
+                    var pos = 1
+                    for (ch in cc.chapters) {
+                        val chapterId = UUID.randomUUID().toString()
                         db.execSQL(
-                            "INSERT INTO course_kps (id, course_id, chapter_id, name, name_en, difficulty, definition, formula_latex, common_mistakes) VALUES (?,?,?,?,?,?,?,?,?)",
-                            arrayOf<Any?>(UUID.randomUUID().toString(), courseId, chapterId, kp.name, kp.nameEn, kp.difficulty, kp.definition, kp.formulaLatex, kp.commonMistakes)
+                            "INSERT INTO chapters (id, course_id, title, position) VALUES (?,?,?,?)",
+                            arrayOf<Any?>(chapterId, courseId, ch.title, pos)
                         )
+                        for (kp in ch.kps) {
+                            db.execSQL(
+                                "INSERT INTO course_kps (id, course_id, chapter_id, name, name_en, difficulty, definition, formula_latex, common_mistakes) VALUES (?,?,?,?,?,?,?,?,?)",
+                                arrayOf<Any?>(UUID.randomUUID().toString(), courseId, chapterId, kp.name, kp.nameEn, kp.difficulty, kp.definition, kp.formulaLatex, kp.commonMistakes)
+                            )
+                        }
+                        pos++
                     }
-                    pos++
                 }
             }
             db.setTransactionSuccessful()

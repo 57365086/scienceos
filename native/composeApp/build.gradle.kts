@@ -1,5 +1,6 @@
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import java.io.File
 import java.io.FileInputStream
 import java.util.Properties
 
@@ -103,5 +104,20 @@ compose.desktop {
             packageName = "ScienceOS"
             packageVersion = "1.0.0"
         }
+    }
+}
+
+// 把仓库根目录的 Web 前端（public/）同步进 Android assets，避免两处手动维护漂移。
+val webPublicDir = rootProject.file("../public")
+val webPublicOk = File(webPublicDir, "app.js").exists()
+val syncWebAssetsTask = tasks.register<Copy>("syncWebAssets") {
+    if (webPublicOk) {
+        from(webPublicDir)
+        into(layout.projectDirectory.dir("src/androidMain/assets/web"))
+    }
+}
+tasks.configureEach {
+    if (name == "mergeDebugAssets" || name == "mergeReleaseAssets") {
+        dependsOn(syncWebAssetsTask)
     }
 }

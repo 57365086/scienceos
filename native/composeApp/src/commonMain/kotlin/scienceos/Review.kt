@@ -44,6 +44,7 @@ data class ReviewItem(
     val reviewCount: Int,
     val nextReview: Long?,
     val masteryOverall: Double,
+    val lastReview: Long? = null,
 )
 
 interface ReviewApi {

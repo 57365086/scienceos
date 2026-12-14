@@ -52,8 +52,10 @@ class ReviewStore(private val db: LocalDb) {
         val out = mutableListOf<ReviewItem>()
         db.readableDatabase.rawQuery(
             "SELECT r.id, r.knowledge_point_id, r.stability_days, r.difficulty, r.review_count, r.next_review, r.mastery_json, " +
-                "k.name, k.definition, k.formula_latex " +
-                "FROM review_items r LEFT JOIN course_kps k ON k.id = r.knowledge_point_id " +
+                "COALESCE(ck.name, kp.name), COALESCE(ck.definition, kp.definition), COALESCE(ck.formula_latex, kp.formula_latex), r.last_review " +
+                "FROM review_items r " +
+                "LEFT JOIN course_kps ck ON ck.id = r.knowledge_point_id " +
+                "LEFT JOIN knowledge_points kp ON kp.id = r.knowledge_point_id " +
                 "WHERE r.next_review IS NULL OR r.next_review <= ? ORDER BY r.retrievability ASC",
             arrayOf(now.toString())
         ).use { c ->
@@ -69,7 +71,8 @@ class ReviewStore(private val db: LocalDb) {
                         difficulty = c.getDouble(3),
                         reviewCount = c.getInt(4),
                         nextReview = c.longNull(5),
-                        masteryOverall = masteryOverall(c.str(6))
+                        masteryOverall = masteryOverall(c.str(6)),
+                        lastReview = c.longNull(10)
                     )
                 )
             }

@@ -25,6 +25,15 @@ class FocusStore(private val db: LocalDb) {
         "SELECT * FROM focus_tasks WHERE id = ?", arrayOf(id)
     ).use { c -> if (c.moveToFirst()) map(c) else null }
 
+    /** 最近的任务（含已完成/已放弃），用于「任务记录」列表。 */
+    fun listTasks(limit: Int = 100): List<FocusTask> = db.readableDatabase.rawQuery(
+        "SELECT * FROM focus_tasks ORDER BY rowid DESC LIMIT ?", arrayOf(limit.toString())
+    ).use { c ->
+        val out = mutableListOf<FocusTask>()
+        while (c.moveToNext()) out.add(map(c))
+        out
+    }
+
     fun start(id: String) {
         val now = System.currentTimeMillis()
         val t = getTask(id) ?: return
