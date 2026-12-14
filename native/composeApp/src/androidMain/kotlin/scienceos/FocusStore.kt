@@ -71,6 +71,28 @@ class FocusStore(private val db: LocalDb) {
         )
     }
 
+    /** 中断（可继续）：累计已专注时长并计入中断次数，状态置为 INTERRUPTED。 */
+    fun interrupt(id: String) {
+        val now = System.currentTimeMillis()
+        val t = getTask(id) ?: return
+        val acc = accumulate(t, now)
+        db.writableDatabase.execSQL(
+            "UPDATE focus_tasks SET status='INTERRUPTED', accumulated_seconds=?, interrupt_count=interrupt_count+1, last_resumed_at=NULL WHERE id=?",
+            arrayOf<Any?>(acc, id)
+        )
+    }
+
+    /** 放弃（结束）：记录已有时长后彻底放弃。 */
+    fun abandon(id: String) {
+        val now = System.currentTimeMillis()
+        val t = getTask(id) ?: return
+        val acc = accumulate(t, now)
+        db.writableDatabase.execSQL(
+            "UPDATE focus_tasks SET status='ABANDONED', actual_duration_seconds=?, accumulated_seconds=?, last_resumed_at=NULL, completed_at=? WHERE id=?",
+            arrayOf<Any?>(acc, acc, now, id)
+        )
+    }
+
     private fun accumulate(t: FocusTask, now: Long): Int {
         return t.accumulatedSeconds + if (t.status == "IN_PROGRESS" && t.lastResumedAt != null) {
             ((now - t.lastResumedAt) / 1000L).toInt()

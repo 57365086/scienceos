@@ -50,12 +50,15 @@ class WebActivity : ComponentActivity() {
         web.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val uri: Uri = request.url
+                val scheme = uri.scheme?.lowercase()
                 val host = uri.host
                 if (host == "127.0.0.1" || host == "localhost") return false
-                // 外部链接（如教材官网）交给系统浏览器，不在 WebView 内打开
-                try {
-                    startActivity(Intent(Intent.ACTION_VIEW, uri))
-                } catch (_: Exception) {
+                // 外部链接（如教材官网）交给系统浏览器；仅放行 http/https，其它 scheme 一律拦截。
+                if (scheme == "http" || scheme == "https") {
+                    try {
+                        startActivity(Intent(Intent.ACTION_VIEW, uri))
+                    } catch (_: Exception) {
+                    }
                 }
                 return true
             }

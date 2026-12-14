@@ -494,9 +494,9 @@ async function renderGraph() {
         .map(
           (e) => `
     <div class="neighbor-row">
-      <a class="badge" href="#/graph/node/${e.source_type}/${e.source_id}">${esc(name[e.source_id] || e.source_id)}</a>
+      <a class="badge" href="#/graph/node/${esc(e.source_type)}/${esc(e.source_id)}">${esc(name[e.source_id] || e.source_id)}</a>
       <span class="rel" style="color:${REL_COLOR[e.relation_type] || REL_COLOR.default}">${esc(REL_ZH[e.relation_type] || e.relation_type)}</span>
-      <a class="badge" href="#/graph/node/${e.target_type}/${e.target_id}">${esc(name[e.target_id] || e.target_id)}</a>
+      <a class="badge" href="#/graph/node/${esc(e.target_type)}/${esc(e.target_id)}">${esc(name[e.target_id] || e.target_id)}</a>
       <span class="muted">${esc(e.explanation || '')}</span>
     </div>`
         )
@@ -564,7 +564,7 @@ async function renderGraphNode(type, id) {
         <h3>关联节点（${neighbors.length}）</h3>
         ${neighborHtml}
         <div class="actions" style="margin-top:12px">
-          <a class="btn primary" href="#/graph/path/${id}">生成学习路径</a>
+          <a class="btn primary" href="#/graph/path/${esc(id)}">生成学习路径</a>
         </div>
       </div>
     </div>`;
@@ -674,7 +674,7 @@ async function renderBilibiliCourse(id) {
     </div>
     <div class="actions" style="margin-top:12px">
       ${pages.length > 1 ? `<select id="bili-page" style="max-width:260px">${pageOptions}</select>` : ''}
-      <button class="btn" data-action="analyze-course" data-id="${id}">自动分析课程</button>
+      <button class="btn" data-action="analyze-course" data-id="${esc(id)}">自动分析课程</button>
       <a class="btn" href="${esc(player.fallback_url)}" target="_blank" rel="noopener">在 B 站打开</a>
       <a class="btn primary" href="#/focus">开始专注学习</a>
     </div>
@@ -893,7 +893,7 @@ async function renderCompanion() {
   const heatmap = Object.entries(ov.heatmap || {})
     .sort((a, b) => b[0].localeCompare(a[0]))
     .slice(0, 14)
-    .map(([d, x]) => `<span class="badge" title="${d}">${d.slice(5)} +${x}</span>`)
+    .map(([d, x]) => `<span class="badge" title="${esc(d)}">${esc(d.slice(5))} +${esc(x)}</span>`)
     .join(' ') || '<span class="muted">暂无学习记录。</span>';
 
   const notifHtml = (notifs || [])
@@ -1011,7 +1011,7 @@ async function renderResearchProject(id) {
     <div class="card">${fields || '<div class="muted">尚未填写研究问题/假设/方法等。</div>'}
       <div class="kv"><b>关联学科 / 知识点</b><div class="pill-list" style="margin-top:4px">${links}</div></div>
       <div class="kv"><b>进度</b> ${Math.round(p.progress * 100)}% <span class="badge gray">${esc(p.status)}</span></div>
-      <form data-form="edit-project" data-id="${id}" class="form-row" style="align-items:flex-end;margin-top:8px">
+      <form data-form="edit-project" data-id="${esc(id)}" class="form-row" style="align-items:flex-end;margin-top:8px">
         <div><label>进度 0-100</label><input name="progress" type="number" min="0" max="100" value="${Math.round(p.progress * 100)}" /></div>
         <div><label>状态</label><select name="status">${['ACTIVE', 'PAUSED', 'COMPLETED', 'ARCHIVED'].map((s) => `<option value="${s}" ${s === p.status ? 'selected' : ''}>${s}</option>`).join('')}</select></div>
         <button class="btn primary" type="submit">保存</button>
@@ -1022,7 +1022,7 @@ async function renderResearchProject(id) {
       <div class="card">
         <h3>文献（${p.papers.length}）</h3>
         ${papers}
-        <form data-form="add-paper" data-id="${id}" style="margin-top:10px">
+        <form data-form="add-paper" data-id="${esc(id)}" style="margin-top:10px">
           <label>标题</label><input name="title" required />
           <div class="form-row"><div><label>作者</label><input name="authors" /></div><div><label>年份</label><input name="year" type="number" /></div></div>
           <div class="form-row"><div><label>期刊</label><input name="journal" /></div><div><label>DOI</label><input name="doi" /></div></div>
@@ -1032,7 +1032,7 @@ async function renderResearchProject(id) {
       <div class="card">
         <h3>记录（${p.records.length}）</h3>
         ${records}
-        <form data-form="add-record" data-id="${id}" style="margin-top:10px">
+        <form data-form="add-record" data-id="${esc(id)}" style="margin-top:10px">
           <label>标题</label><input name="title" required />
           <div class="form-row"><div><label>类型</label><select name="record_type">${['NOTE', 'EXPERIMENT', 'KNOWLEDGE_CARD', 'DATASET', 'PROBLEM'].map((t) => `<option value="${t}">${t}</option>`).join('')}</select></div><div><label>公式（LaTeX）</label><input name="formula_latex" /></div></div>
           <label>内容</label><textarea name="content" rows="2"></textarea>

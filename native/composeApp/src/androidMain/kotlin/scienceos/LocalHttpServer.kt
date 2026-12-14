@@ -86,10 +86,29 @@ class LocalHttpServer(
                 val rawPath = parts[1]
 
                 var contentLength = 0
+                var hostHeader = ""
+                var originHeader = ""
                 for (line in lines.drop(1)) {
-                    if (line.startsWith("Content-Length:", ignoreCase = true)) {
-                        contentLength = line.substringAfter(':').trim().toIntOrNull() ?: 0
+                    when {
+                        line.startsWith("Content-Length:", ignoreCase = true) ->
+                            contentLength = line.substringAfter(':').trim().toIntOrNull() ?: 0
+                        line.startsWith("Host:", ignoreCase = true) ->
+                            hostHeader = line.substringAfter(':').trim()
+                        line.startsWith("Origin:", ignoreCase = true) ->
+                            originHeader = line.substringAfter(':').trim()
                     }
+                }
+                // Host 校验（防 DNS rebinding）：只接受本机主机名。
+                if (hostHeader.isNotEmpty() && !hostHeader.startsWith("127.0.0.1") && !hostHeader.startsWith("localhost")) {
+                    writeResponse(s, 403, "application/json", "{\"error\":\"forbidden\"}".toByteArray())
+                    return
+                }
+                // 跨站写请求拦截（防 CSRF）：Origin 存在且非本机页面时拒绝。
+                if ((method == "POST" || method == "PATCH") && originHeader.isNotEmpty() &&
+                    !originHeader.startsWith("http://127.0.0.1:") && !originHeader.startsWith("http://localhost:")
+                ) {
+                    writeResponse(s, 403, "application/json", "{\"error\":\"forbidden\"}".toByteArray())
+                    return
                 }
                 if (contentLength < 0 || contentLength > MAX_BODY_BYTES) {
                     writeResponse(s, 413, "application/json", "{\"error\":\"payload too large\"}".toByteArray())
@@ -145,6 +164,7 @@ class LocalHttpServer(
     private fun writeResponse(s: Socket, status: Int, contentType: String, bytes: ByteArray) {
         val reason = when (status) {
             200 -> "OK"
+            403 -> "Forbidden"
             404 -> "Not Found"
             413 -> "Payload Too Large"
             500 -> "Internal Server Error"
@@ -586,11 +606,16 @@ class LocalHttpServer(
     }
 
     private fun focusJson(t: FocusTask): JsonObject = buildJsonObject {
+        val now = System.currentTimeMillis()
+        val elapsed = if (t.status == "IN_PROGRESS" && t.lastResumedAt != null) {
+            ((now - t.lastResumedAt) / 1000L).toInt().coerceAtLeast(0)
+        } else 0
+        val remaining = (t.plannedDurationSeconds - t.accumulatedSeconds - elapsed).coerceAtLeast(0)
         put("id", t.id); put("title", t.title); put("status", t.status)
         put("task_type", "READING")
         put("planned_duration_seconds", t.plannedDurationSeconds); put("actual_duration_seconds", t.actualDurationSeconds)
         put("accumulated_seconds", t.accumulatedSeconds); put("interrupt_count", t.interruptCount)
-        put("remaining_seconds", (t.plannedDurationSeconds - t.accumulatedSeconds).coerceAtLeast(0))
+        put("remaining_seconds", remaining)
         put("started_at", JsonNull); put("last_resumed_at", JsonNull)
     }
 
@@ -612,7 +637,9 @@ class LocalHttpServer(
             "start" -> focus.start(id)
             "pause" -> focus.pause(id)
             "resume" -> focus.resume(id)
-            "complete", "interrupt", "abandon" -> focus.complete(id)
+            "complete" -> focus.complete(id)
+            "interrupt" -> focus.interrupt(id)
+            "abandon" -> focus.abandon(id)
         }
         val t = focus.activeTask() ?: focus.getTask(id)
         return ok(if (t == null) "null" else focusJson(t).toString())
