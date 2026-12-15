@@ -38,7 +38,10 @@ class LocalHttpServer(
     fun start() {
         if (server != null) return
         // 只绑定回环地址，避免局域网内其它设备访问本机 API（数据无鉴权）。
-        server = ServerSocket(0, 50, InetAddress.getLoopbackAddress())
+        // 注意：Android 上 InetAddress.getLoopbackAddress() 返回 IPv6 的 ::1，
+        // 而 WebView 加载的是 http://127.0.0.1:<port>/（IPv4），会导致 ERR_CONNECTION_REFUSED。
+        // 因此这里显式绑定 IPv4 回环地址，与 WebActivity 的 URL 保持一致。
+        server = ServerSocket(0, 50, InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)))
         executor = Executors.newFixedThreadPool(8) { r -> Thread(r, "scienceos-http").apply { isDaemon = true } }
         thread(isDaemon = true) { runLoop() }
     }
