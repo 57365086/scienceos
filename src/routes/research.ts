@@ -16,7 +16,8 @@ import {
   updateProject,
   updateRecord,
 } from '../repos/research.repo.js';
-import { generateBibtex, getProjectDetail } from '../services/research.service.js';
+import { generateBibtex, generateBibtexLibrary, getProjectDetail } from '../services/research.service.js';
+import { lookupOpenAlexByDoi } from '../services/openalex.service.js';
 import { ApiError } from '../services/focus.service.js';
 import type { RouteContext } from './courses.js';
 
@@ -44,6 +45,21 @@ export function researchRouter(ctx: RouteContext): Router {
   const r = Router();
 
   r.get('/projects', (_req, res) => res.json(listProjects(ctx.db, DEFAULT_USER_ID)));
+
+  r.get(
+    '/biblio',
+    wrap(ctx, (_req, res) => {
+      res.json(generateBibtexLibrary(ctx.db, DEFAULT_USER_ID));
+    })
+  );
+
+  r.get(
+    '/openalex',
+    wrap(ctx, async (req, res) => {
+      const doi = typeof req.query.doi === 'string' ? req.query.doi : '';
+      res.json(await lookupOpenAlexByDoi(doi));
+    })
+  );
 
   r.post('/projects', (req, res) => {
     const b = req.body ?? {};
@@ -111,6 +127,29 @@ export function researchRouter(ctx: RouteContext): Router {
     });
     res.status(201).json(paper);
   });
+
+  r.post(
+    '/projects/:id/papers/openalex',
+    wrap(ctx, async (req, res) => {
+      const projectId = req.params.id as string;
+      if (!getProject(ctx.db, projectId)) return res.status(404).json({ error: 'project not found' });
+      const b = req.body ?? {};
+      const meta = await lookupOpenAlexByDoi(b.doi);
+      const paper = createPaper(ctx.db, DEFAULT_USER_ID, {
+        project_id: projectId,
+        title: meta.title,
+        authors: meta.authors,
+        year: meta.year,
+        journal: meta.journal,
+        doi: meta.doi,
+        url: meta.url,
+        abstract: meta.abstract,
+        reading_status: typeof b.reading_status === 'string' ? b.reading_status : undefined,
+        tags: optStringArray(b.tags),
+      });
+      res.status(201).json(paper);
+    })
+  );
 
   r.post('/projects/:id/records', (req, res) => {
     if (!getProject(ctx.db, req.params.id as string)) return res.status(404).json({ error: 'project not found' });

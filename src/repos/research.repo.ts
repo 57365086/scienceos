@@ -162,6 +162,10 @@ export function listPapersByProject(db: Database, projectId: string): ResearchPa
   return rows<ResearchPaper>(db, `SELECT * FROM research_papers WHERE project_id = ? ORDER BY year DESC, created_at DESC`, projectId);
 }
 
+export function listPapersByUser(db: Database, userId: string): ResearchPaper[] {
+  return rows<ResearchPaper>(db, `SELECT * FROM research_papers WHERE user_id = ? ORDER BY year DESC, created_at DESC`, userId);
+}
+
 export function updatePaper(db: Database, id: string, input: UpdatePaperInput): ResearchPaper | undefined {
   const existing = getPaper(db, id);
   if (!existing) return undefined;

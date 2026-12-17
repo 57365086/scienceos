@@ -151,6 +151,11 @@ async function render() {
     if (name === 'analyze') return await renderAnalyzeJob(parts[1]);
     if (name === 'tutor') return await renderTutor();
     if (name === 'plan') return await renderPlan();
+    if (name === 'cards') return await renderCards();
+    if (name === 'notes') {
+      if (parts[1]) return await renderNote(parts[1]);
+      return await renderNotes();
+    }
     if (name === 'companion') return await renderCompanion();
     if (name === 'research') {
       if (parts[1]) return await renderResearchProject(parts[1]);
@@ -866,6 +871,399 @@ async function renderPlan() {
     </div>`;
 }
 
+// ---------- Flashcards (Anki/Mochi-inspired SM-2) ----------
+function splitTags(value) {
+  return String(value || '')
+    .split(/[,，]/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+async function renderCards() {
+  const [cards, due, kps] = await Promise.all([
+    api('GET', '/cards'),
+    api('GET', '/cards/due'),
+    api('GET', '/knowledge-points'),
+  ]);
+  const kpOptions = kps
+    .map((k) => `<option value="${esc(k.id)}">${esc(k.name)}</option>`)
+    .join('');
+  const dueHtml = due.length
+    ? due
+        .map(
+          (c) => `
+    <div class="card" style="margin-bottom:10px">
+      <div class="card-face"><b>${renderMarkdown(c.front, [])}</b></div>
+      <div class="muted" style="margin:6px 0">${renderMarkdown(c.back, [])}</div>
+      <div class="neighbor-row">
+        ${(c.tags || []).map((t) => `<span class="badge gray">${esc(t)}</span>`).join(' ')}
+        ${c.knowledge_point_name ? `<a class="badge" href="#/knowledge/${esc(c.knowledge_point_id)}">${esc(c.knowledge_point_name)}</a>` : ''}
+        <div class="actions" style="margin-left:auto">
+          <button class="btn sm danger" data-action="card-rate" data-id="${esc(c.id)}" data-rating="1">重来</button>
+          <button class="btn sm" data-action="card-rate" data-id="${esc(c.id)}" data-rating="2">困难</button>
+          <button class="btn sm primary" data-action="card-rate" data-id="${esc(c.id)}" data-rating="3">记得</button>
+          <button class="btn sm" data-action="card-rate" data-id="${esc(c.id)}" data-rating="4">简单</button>
+        </div>
+      </div>
+    </div>`
+        )
+        .join('')
+    : '<div class="muted">暂无到期卡片。创建卡片或从知识点生成后即可开始复习。</div>';
+
+  const allHtml = cards.length
+    ? cards
+        .map(
+          (c) => `
+    <div class="neighbor-row" style="border-bottom:1px solid var(--border);padding:8px 0;align-items:flex-start">
+      <div style="flex:1;min-width:220px">
+        <b>${esc(c.front)}</b>
+        <div class="muted">${esc(c.back.slice(0, 120))}${c.back.length > 120 ? '…' : ''}</div>
+        <div class="pill-list" style="margin-top:4px">
+          ${(c.tags || []).map((t) => `<span class="badge gray">${esc(t)}</span>`).join(' ')}
+          <span class="badge ${c.is_due ? 'amber' : 'gray'}">${c.is_due ? '到期' : '未到期'}</span>
+          <span class="muted" style="font-size:12px">间隔 ${c.interval_days} 天 · 复习 ${c.review_count} 次 · 难度系数 ${c.ease_factor}</span>
+        </div>
+      </div>
+      <button class="btn sm danger" data-action="card-delete" data-id="${esc(c.id)}">删除</button>
+    </div>`
+        )
+        .join('')
+    : '<div class="muted">还没有卡片。</div>';
+
+  view.innerHTML = `
+    <h1>记忆卡片 · SM-2</h1>
+    <p class="section-sub">参考 Anki / Mochi 的主动回忆与间隔重复：重来 / 困难 / 记得 / 简单</p>
+
+    <div class="grid stats">
+      <div class="card stat"><div class="v">${due.length}</div><div class="k">今日到期</div></div>
+      <div class="card stat"><div class="v">${cards.length}</div><div class="k">卡片总数</div></div>
+      <div class="card stat"><div class="v">${cards.reduce((s, c) => s + (c.review_count || 0), 0)}</div><div class="k">累计复习次数</div></div>
+      <div class="card stat"><div class="v">${cards.reduce((s, c) => s + (c.lapses || 0), 0)}</div><div class="k">遗忘次数</div></div>
+    </div>
+
+    <h2>到期复习（${due.length}）</h2>
+    <div>${dueHtml}</div>
+
+    <h2>新建卡片</h2>
+    <div class="card">
+      <form data-form="create-card">
+        <div class="form-row">
+          <div style="flex:2"><label>正面（问题 / 概念）</label><input name="front" required placeholder="例如：牛顿第二定律" /></div>
+          <div style="flex:2"><label>背面（答案 / 解释，可用 Markdown 与 $公式$）</label><textarea name="back" rows="2" required></textarea></div>
+        </div>
+        <div class="form-row">
+          <div><label>标签（逗号分隔）</label><input name="tags" placeholder="力学, 定义" /></div>
+          <div><label>关联知识点</label><select name="knowledge_point_id"><option value="">（可选）</option>${kpOptions}</select></div>
+        </div>
+        <button class="btn primary" type="submit" style="margin-top:8px">创建卡片</button>
+      </form>
+      <form data-form="from-kp-card" class="form-row" style="align-items:flex-end;margin-top:10px">
+        <div style="flex:2"><label>从知识点快速生成卡片（正面=名称，背面=定义/公式）</label><select name="knowledge_point_id">${kpOptions || '<option value="">（无知识点）</option>'}</select></div>
+        <button class="btn" type="submit" style="flex:0 0 auto">生成</button>
+      </form>
+    </div>
+
+    <h2>全部卡片（${cards.length}）</h2>
+    <div class="card">${allHtml}</div>`;
+  renderMath(view);
+}
+
+// ---------- Markdown notes & bidirectional links (Obsidian/Logseq/Joplin-inspired) ----------
+function saveTextBlob(filename, text, mime = 'text/plain;charset=utf-8') {
+  const blob = new Blob([text], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+}
+
+function showExportModal(filename, text, mime) {
+  const old = document.getElementById('export-modal');
+  if (old) old.remove();
+  const wrap = document.createElement('div');
+  wrap.id = 'export-modal';
+  wrap.className = 'export-modal';
+  wrap.innerHTML = `
+    <div class="export-panel card">
+      <div class="neighbor-row" style="margin-bottom:8px">
+        <b>导出：${esc(filename)}</b>
+        <button class="btn sm" style="margin-left:auto" type="button" data-export-close>关闭</button>
+      </div>
+      <div class="muted" style="margin-bottom:6px">Android WebView 不支持直接下载 Blob 时，可复制以下内容保存为文件，或尝试下载。</div>
+      <textarea id="export-text" class="export-text" readonly></textarea>
+      <div class="actions" style="justify-content:flex-start;margin-top:10px">
+        <button class="btn primary" type="button" data-export-copy>复制全部</button>
+        <button class="btn" type="button" data-export-download>尝试下载</button>
+      </div>
+    </div>`;
+  wrap.addEventListener('click', (e) => {
+    if (e.target === wrap) wrap.remove();
+  });
+  wrap.querySelector('[data-export-close]').addEventListener('click', () => wrap.remove());
+  wrap.querySelector('[data-export-download]').addEventListener('click', () => {
+    try { saveTextBlob(filename, text, mime); toast('已发起下载'); } catch { toast('下载失败，请复制内容', true); }
+  });
+  wrap.querySelector('[data-export-copy]').addEventListener('click', async () => {
+    const ta = wrap.querySelector('#export-text');
+    ta.focus();
+    ta.select();
+    let ok = false;
+    try { await navigator.clipboard.writeText(text); ok = true; } catch { /* fallback below */ }
+    if (!ok) { try { ok = document.execCommand('copy'); } catch { /* ignore */ } }
+    toast(ok ? '已复制全部内容' : '请长按文本框手动复制', !ok);
+  });
+  document.body.appendChild(wrap);
+  const ta = wrap.querySelector('#export-text');
+  ta.value = text;
+}
+
+function downloadText(filename, text, mime = 'text/plain;charset=utf-8') {
+  // Android WebView cannot reliably download Blob URLs; show copyable export panel instead.
+  if (/ScienceOSAndroid|;\s*wv\)/i.test(navigator.userAgent)) {
+    showExportModal(filename, text, mime);
+    return true;
+  }
+  try {
+    saveTextBlob(filename, text, mime);
+    return true;
+  } catch {
+    showExportModal(filename, text, mime);
+    return false;
+  }
+}
+
+function renderMarkdown(source, outgoing = []) {
+  const wikiMap = new Map();
+  (outgoing || []).forEach((l) => {
+    wikiMap.set(esc(String(l.target_title || '').trim().toLowerCase()), l);
+  });
+
+  function inlineMarkdown(text) {
+    let s = esc(text);
+    const stash = [];
+    const hold = (html) => {
+      const token = `\u0000${stash.length}\u0000`;
+      stash.push(html);
+      return token;
+    };
+    s = s.replace(/`([^`\n]+)`/g, (_, code) => hold(`<code>${code}</code>`));
+    s = s.replace(/\$\$([^$\n]+)\$\$/g, (_, tex) =>
+      hold(`<span class="formula" style="display:block" data-display data-latex="${tex.trim()}"></span>`)
+    );
+    s = s.replace(/\$([^$\n]+)\$/g, (_, tex) => hold(`<span data-latex="${tex.trim()}"></span>`));
+    s = s.replace(/\[\[([^\[\]\n|]+)(?:\|([^\[\]\n]+))?\]\]/g, (_, rawTitle, alias) => {
+      const key = esc(rawTitle.trim().toLowerCase());
+      const link = wikiMap.get(key);
+      const label = alias && alias.trim() ? alias.trim() : rawTitle.trim();
+      if (link && link.resolved && link.target_note_id) {
+        return hold(`<a class="badge green" href="#/notes/${esc(link.target_note_id)}">${label}</a>`);
+      }
+      return hold(`<span class="badge gray" title="尚未创建同名笔记">${label}</span>`);
+    });
+    s = s.replace(/\[([^\]\n]+)\]\(([^)\s]+)\)/g, (whole, label, url) => {
+      const rawUrl = url.replace(/&amp;/g, '&');
+      if (!/^(https?:\/\/|#|\/)/i.test(rawUrl)) return whole;
+      const ext = /^https?:/i.test(rawUrl) ? ' target="_blank" rel="noopener noreferrer"' : '';
+      return hold(`<a href="${esc(rawUrl)}"${ext}>${label}</a>`);
+    });
+    s = s.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+    s = s.replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>');
+    s = s.replace(/~~([^~\n]+)~~/g, '<del>$1</del>');
+    s = s.replace(/\u0000(\d+)\u0000/g, (_, i) => stash[Number(i)]);
+    return s;
+  }
+
+  const lines = String(source || '').replace(/\r\n?/g, '\n').split('\n');
+  const html = [];
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (/^```/.test(line)) {
+      const lang = esc(line.slice(3).trim());
+      const code = [];
+      i += 1;
+      while (i < lines.length && !/^```/.test(lines[i])) {
+        code.push(lines[i]);
+        i += 1;
+      }
+      i += 1;
+      html.push(`<pre><code${lang ? ` class="language-${lang}"` : ''}>${esc(code.join('\n'))}</code></pre>`);
+      continue;
+    }
+    if (!line.trim()) {
+      i += 1;
+      continue;
+    }
+    const h = line.match(/^(#{1,4})\s+(.*)$/);
+    if (h) {
+      const lvl = h[1].length;
+      html.push(`<h${lvl}>${inlineMarkdown(h[2])}</h${lvl}>`);
+      i += 1;
+      continue;
+    }
+    if (/^\s*([-*_])\s*\1\s*\1[\s\-*_]*$/.test(line)) {
+      html.push('<hr />');
+      i += 1;
+      continue;
+    }
+    if (/^>\s?/.test(line)) {
+      const parts = [];
+      while (i < lines.length && /^>\s?/.test(lines[i])) {
+        parts.push(inlineMarkdown(lines[i].replace(/^>\s?/, '')));
+        i += 1;
+      }
+      html.push(`<blockquote>${parts.join('<br />')}</blockquote>`);
+      continue;
+    }
+    if (/^\s*[-*+]\s+/.test(line)) {
+      const items = [];
+      while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i])) {
+        items.push(`<li>${inlineMarkdown(lines[i].replace(/^\s*[-*+]\s+/, ''))}</li>`);
+        i += 1;
+      }
+      html.push(`<ul>${items.join('')}</ul>`);
+      continue;
+    }
+    if (/^\s*\d+[.)]\s+/.test(line)) {
+      const items = [];
+      while (i < lines.length && /^\s*\d+[.)]\s+/.test(lines[i])) {
+        items.push(`<li>${inlineMarkdown(lines[i].replace(/^\s*\d+[.)]\s+/, ''))}</li>`);
+        i += 1;
+      }
+      html.push(`<ol>${items.join('')}</ol>`);
+      continue;
+    }
+    const para = [];
+    while (
+      i < lines.length &&
+      lines[i].trim() &&
+      !/^(#{1,4})\s+|^```|^>\s?|^\s*[-*+]\s+|^\s*\d+[.)]\s+/.test(lines[i])
+    ) {
+      para.push(inlineMarkdown(lines[i]));
+      i += 1;
+    }
+    if (para.length) html.push(`<p>${para.join('<br />')}</p>`);
+  }
+  return html.join('\n');
+}
+
+async function renderNotes() {
+  const [notes, kps] = await Promise.all([api('GET', '/notes'), api('GET', '/knowledge-points')]);
+  const kpOptions = kps.map((k) => `<option value="${esc(k.id)}">${esc(k.name)}</option>`).join('');
+  const listHtml = notes.length
+    ? notes
+        .map(
+          (n) => `
+    <div class="neighbor-row" style="border-bottom:1px solid var(--border);padding:9px 0;align-items:flex-start">
+      <div style="flex:1;min-width:220px">
+        <a class="badge green" href="#/notes/${esc(n.id)}">${esc(n.title)}</a>
+        ${(n.tags || []).map((t) => `<span class="badge gray">${esc(t)}</span>`).join(' ')}
+        ${n.knowledge_point_name ? `<a class="badge" href="#/knowledge/${esc(n.knowledge_point_id)}">${esc(n.knowledge_point_name)}</a>` : ''}
+        <div class="muted" style="margin-top:4px">${esc(n.content.slice(0, 110).replace(/\n/g, ' '))}${n.content.length > 110 ? '…' : ''}</div>
+        <div class="muted" style="font-size:12px">双向链接 ${n.link_count} 出 / ${n.backlink_count} 入 · 更新 ${esc((n.updated_at || '').slice(0, 10))}</div>
+      </div>
+    </div>`
+        )
+        .join('')
+    : '<div class="muted">还没有笔记。支持 Markdown、$LaTeX$ 与 [[双向链接]]。</div>';
+
+  view.innerHTML = `
+    <h1>Markdown 笔记 · 双向链接</h1>
+    <p class="section-sub">参考 Obsidian / Logseq / Joplin / HedgeDoc：本地优先笔记、[[Wiki 链接]]、反向链接与 Markdown 导出</p>
+
+    <div class="card">
+      <div class="neighbor-row" style="margin-bottom:8px">
+        <b>笔记库（${notes.length}）</b>
+        <button class="btn sm" style="margin-left:auto" data-action="export-notes">导出全部 Markdown</button>
+      </div>
+      ${listHtml}
+    </div>
+
+    <h2>新建笔记</h2>
+    <div class="card">
+      <form data-form="create-note">
+        <div class="form-row">
+          <div style="flex:2"><label>标题（用于 [[双向链接]] 解析，需唯一）</label><input name="title" required placeholder="例如：牛顿运动定律" /></div>
+          <div><label>标签（逗号分隔）</label><input name="tags" placeholder="力学, 复习" /></div>
+          <div><label>关联知识点</label><select name="knowledge_point_id"><option value="">（可选）</option>${kpOptions}</select></div>
+        </div>
+        <label>正文（Markdown；使用 [[笔记标题]] 建立双向链接）</label>
+        <textarea name="content" rows="7" placeholder="# 标题&#10;&#10;正文支持 **加粗**、列表、代码块、$E=mc^2$ 与 [[另一篇笔记]]。"></textarea>
+        <button class="btn primary" type="submit" style="margin-top:8px">创建笔记</button>
+      </form>
+    </div>`;
+}
+
+async function renderNote(id) {
+  const [note, kps] = await Promise.all([api('GET', `/notes/${id}`), api('GET', '/knowledge-points')]);
+  const kpOptions = kps
+    .map(
+      (k) =>
+        `<option value="${esc(k.id)}" ${k.id === note.knowledge_point_id ? 'selected' : ''}>${esc(k.name)}</option>`
+    )
+    .join('');
+  const outgoing = note.outgoing.length
+    ? note.outgoing
+        .map((l) =>
+          l.resolved && l.target_note_id
+            ? `<a class="badge green" href="#/notes/${esc(l.target_note_id)}">${esc(l.target_title)}</a>`
+            : `<span class="badge gray" title="尚未创建同名笔记">${esc(l.target_title)}</span>`
+        )
+        .join(' ')
+    : '<span class="muted">无。</span>';
+  const backlinks = note.backlinks.length
+    ? note.backlinks
+        .map((b) => `<a class="badge" href="#/notes/${esc(b.source_note_id)}">${esc(b.source_title)}</a>`)
+        .join(' ')
+    : '<span class="muted">暂无笔记链接到本篇。</span>';
+
+  view.innerHTML = `
+    <a class="btn sm" href="#/notes" style="margin-bottom:12px">← 返回笔记库</a>
+    <h1>${esc(note.title)}</h1>
+    <p class="section-sub">
+      ${(note.tags || []).map((t) => `<span class="badge gray">${esc(t)}</span>`).join(' ')}
+      ${note.knowledge_point_name ? `<a class="badge" href="#/knowledge/${esc(note.knowledge_point_id)}">${esc(note.knowledge_point_name)}</a>` : ''}
+      <span class="muted">更新 ${esc((note.updated_at || '').slice(0, 19).replace('T', ' '))}</span>
+    </p>
+
+    <div class="card">
+      <div class="note-body">${renderMarkdown(note.content, note.outgoing)}</div>
+    </div>
+
+    <div class="grid cols" style="margin-top:14px">
+      <div class="card">
+        <h3>出链（${note.outgoing.length}）</h3>
+        <div class="pill-list">${outgoing}</div>
+      </div>
+      <div class="card">
+        <h3>反向链接（${note.backlinks.length}）</h3>
+        <div class="pill-list">${backlinks}</div>
+      </div>
+    </div>
+
+    <h2>编辑笔记</h2>
+    <div class="card">
+      <form data-form="edit-note" data-id="${esc(note.id)}">
+        <div class="form-row">
+          <div style="flex:2"><label>标题</label><input name="title" value="${esc(note.title)}" required /></div>
+          <div><label>标签（逗号分隔）</label><input name="tags" value="${esc((note.tags || []).join(', '))}" /></div>
+          <div><label>关联知识点</label><select name="knowledge_point_id"><option value="">（无）</option>${kpOptions}</select></div>
+        </div>
+        <label>正文（Markdown）</label>
+        <textarea name="content" rows="10">${esc(note.content)}</textarea>
+        <div class="actions" style="justify-content:flex-start;margin-top:10px">
+          <button class="btn primary" type="submit">保存修改</button>
+          <button class="btn danger" type="button" data-action="note-delete" data-id="${esc(note.id)}">删除笔记</button>
+        </div>
+      </form>
+    </div>`;
+  renderMath(view);
+}
+
 async function renderCompanion() {
   const [ov, notifs] = await Promise.all([
     api('GET', '/gamification/overview'),
@@ -985,6 +1383,7 @@ async function renderResearch() {
       </form>
     </div>
     <h2>项目（${projects.length}）</h2>
+    <div class="actions" style="justify-content:flex-start;margin-bottom:10px"><button class="btn sm" data-action="bibtex-all">导出全部 BibTeX</button></div>
     <div class="card">${projects.map((p) => `<div class="neighbor-row"><a class="badge" href="#/research/${p.id}">${esc(p.title)}</a> <span class="badge gray">${esc(p.status)}</span> <span class="muted">${Math.round(p.progress * 100)}%</span></div>`).join('') || '<div class="muted">暂无项目。</div>'}</div>`;
 }
 
@@ -1022,7 +1421,12 @@ async function renderResearchProject(id) {
       <div class="card">
         <h3>文献（${p.papers.length}）</h3>
         ${papers}
+        <form data-form="add-paper-openalex" data-id="${esc(id)}" class="form-row" style="align-items:flex-end;margin-top:10px">
+          <div style="flex:2"><label>从 OpenAlex 按 DOI 导入（自动获取标题/作者/年份/摘要）</label><input name="doi" placeholder="10.xxxx/xxxxx" required /></div>
+          <button class="btn" type="submit" style="flex:0 0 auto">OpenAlex 导入</button>
+        </form>
         <form data-form="add-paper" data-id="${esc(id)}" style="margin-top:10px">
+          <div class="muted" style="margin-bottom:6px">或手动录入文献</div>
           <label>标题</label><input name="title" required />
           <div class="form-row"><div><label>作者</label><input name="authors" /></div><div><label>年份</label><input name="year" type="number" /></div></div>
           <div class="form-row"><div><label>期刊</label><input name="journal" /></div><div><label>DOI</label><input name="doi" /></div></div>
@@ -1233,6 +1637,34 @@ view.addEventListener('submit', async (e) => {
     } else if (form.dataset.form === 'add-review') {
       await api('POST', '/reviews', { knowledge_point_id: obj.knowledge_point_id });
       toast('已加入复习');
+    } else if (form.dataset.form === 'create-card') {
+      await api('POST', '/cards', {
+        front: obj.front,
+        back: obj.back,
+        tags: splitTags(obj.tags),
+        knowledge_point_id: obj.knowledge_point_id || undefined,
+      });
+      toast('卡片已创建');
+    } else if (form.dataset.form === 'from-kp-card') {
+      if (!obj.knowledge_point_id) { toast('请选择知识点', true); return; }
+      await api('POST', `/cards/from-kp/${obj.knowledge_point_id}`);
+      toast('已从知识点生成卡片');
+    } else if (form.dataset.form === 'create-note') {
+      await api('POST', '/notes', {
+        title: obj.title,
+        content: obj.content || '',
+        tags: splitTags(obj.tags),
+        knowledge_point_id: obj.knowledge_point_id || undefined,
+      });
+      toast('笔记已创建');
+    } else if (form.dataset.form === 'edit-note') {
+      await api('PATCH', `/notes/${form.dataset.id}`, {
+        title: obj.title,
+        content: obj.content || '',
+        tags: splitTags(obj.tags),
+        knowledge_point_id: obj.knowledge_point_id || null,
+      });
+      toast('笔记已更新');
     } else if (form.dataset.form === 'create-project') {
       await api('POST', '/research/projects', {
         title: obj.title,
@@ -1248,6 +1680,9 @@ view.addEventListener('submit', async (e) => {
         journal: obj.journal || undefined, doi: obj.doi || undefined,
       });
       toast('文献已添加');
+    } else if (form.dataset.form === 'add-paper-openalex') {
+      await api('POST', `/research/projects/${form.dataset.id}/papers/openalex`, { doi: obj.doi });
+      toast('已从 OpenAlex 导入文献');
     } else if (form.dataset.form === 'add-record') {
       await api('POST', `/research/projects/${form.dataset.id}/records`, {
         title: obj.title, record_type: obj.record_type,
@@ -1345,7 +1780,40 @@ view.addEventListener('click', async (e) => {
       if (action === 'notif-dismiss') { await api('PATCH', `/notifications/${id}`, { status: 'DISMISSED' }); render(); return; }
       if (action === 'paper-bibtex') {
         const r = await api('GET', `/research/papers/${id}/bibtex`);
-        toast(r.bibtex);
+        downloadText('scienceos-paper.bib', r.bibtex || '', 'text/plain;charset=utf-8');
+        toast('已生成 BibTeX');
+        return;
+      }
+      if (action === 'bibtex-all') {
+        const r = await api('GET', '/research/biblio');
+        downloadText('scienceos-library.bib', r.bibtex || '', 'text/plain;charset=utf-8');
+        toast(`已准备 ${r.count} 条 BibTeX`);
+        return;
+      }
+      if (action === 'card-rate') {
+        await api('POST', `/cards/${id}/review`, { rating: Number(actionBtn.dataset.rating) });
+        render();
+        return;
+      }
+      if (action === 'card-delete') {
+        await api('DELETE', `/cards/${id}`);
+        toast('卡片已删除');
+        render();
+        return;
+      }
+      if (action === 'export-notes') {
+        const res = await fetch(API + '/notes/export/markdown');
+        if (!res.ok) throw new Error('导出失败');
+        const text = await res.text();
+        downloadText('scienceos-notes.md', text, 'text/markdown;charset=utf-8');
+        toast('已准备 Markdown 导出');
+        return;
+      }
+      if (action === 'note-delete') {
+        if (!confirm('确定删除这篇笔记？删除后其他笔记中的链接会变为未解析。')) return;
+        await api('DELETE', `/notes/${id}`);
+        toast('笔记已删除');
+        location.hash = '#/notes';
         return;
       }
       if (action === 'start') await api('POST', `/focus-tasks/${id}/start`);

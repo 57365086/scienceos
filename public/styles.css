@@ -178,6 +178,22 @@ kbd, code { font-family: var(--mono); }
 .player-frame { width: 100%; aspect-ratio: 16/9; border: 0; border-radius: var(--radius); background: #000; }
 .lock-badge-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 
+.note-body { line-height: 1.7; overflow-wrap: anywhere; }
+.note-body h1, .note-body h2, .note-body h3, .note-body h4 { margin: 14px 0 8px; }
+.note-body p { margin: 8px 0; }
+.note-body ul, .note-body ol { margin: 8px 0; padding-left: 24px; }
+.note-body blockquote { margin: 10px 0; padding: 6px 12px; border-left: 3px solid var(--accent); color: var(--text-dim); background: var(--bg-soft); border-radius: 4px; }
+.note-body pre { background: var(--bg-soft); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; overflow-x: auto; }
+.note-body code { background: var(--bg-soft); padding: 1px 4px; border-radius: 4px; }
+.note-body pre code { background: transparent; padding: 0; }
+.note-body a { color: var(--accent); }
+.note-body hr { border: 0; border-top: 1px solid var(--border); margin: 16px 0; }
+.card-face { font-size: 16px; }
+
+.export-modal { position: fixed; inset: 0; z-index: 9999; background: rgba(0, 0, 0, 0.62); display: flex; align-items: center; justify-content: center; padding: 16px; }
+.export-panel { width: min(720px, 100%); max-height: 90vh; display: flex; flex-direction: column; }
+.export-text { width: 100%; min-height: 240px; flex: 1; resize: vertical; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; line-height: 1.5; }
+
 /* 移动端顶栏与抽屉（桌面隐藏） */
 .mobile-bar { display: none; }
 .menu-btn { display: none; }

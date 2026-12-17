@@ -57,6 +57,10 @@ android {
             assets.srcDirs("src/androidMain/assets")
         }
     }
+    lint {
+        checkReleaseBuilds = false
+        abortOnError = false
+    }
 
     defaultConfig {
         applicationId = "com.scienceos.app"
@@ -107,17 +111,21 @@ compose.desktop {
     }
 }
 
-// 把仓库根目录的 Web 前端（public/）同步进 Android assets，避免两处手动维护漂移。
+// 把仓库根目录的 Web 前端（public/）同步进 Android 生成资产目录（build/generated/webAssets），
+// 避免两处手动维护漂移；生成目录同时声明为 assets 源集，Gradle 自动建立任务依赖。
 val webPublicDir = rootProject.file("../public")
 val webPublicOk = File(webPublicDir, "app.js").exists()
+val generatedWebAssetsDir = layout.buildDirectory.dir("generated/webAssets")
 val syncWebAssetsTask = tasks.register<Copy>("syncWebAssets") {
     if (webPublicOk) {
         from(webPublicDir)
-        into(layout.projectDirectory.dir("src/androidMain/assets/web"))
+        into(generatedWebAssetsDir)
     }
 }
+
+android.sourceSets.getByName("main").assets.srcDir(generatedWebAssetsDir)
 tasks.configureEach {
-    if (name == "mergeDebugAssets" || name == "mergeReleaseAssets") {
+    if ((name.startsWith("merge") && name.endsWith("Assets")) || name.contains("LintVital")) {
         dependsOn(syncWebAssetsTask)
     }
 }

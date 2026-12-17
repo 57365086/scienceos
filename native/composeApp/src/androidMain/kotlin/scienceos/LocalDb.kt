@@ -13,7 +13,7 @@ import java.util.UUID
  * 版本迁移采用「增量补齐」策略：升级时只创建缺失的表/列并幂等补齐种子数据，
  * 绝不再 DROP 表，从而保留用户的番茄记录、复习进度、科研项目与设置。
  */
-class LocalDb(context: Context) : SQLiteOpenHelper(context, "scienceos.db", null, 9) {
+class LocalDb(context: Context) : SQLiteOpenHelper(context, "scienceos.db", null, 10) {
 
     override fun onCreate(db: SQLiteDatabase) {
         createSchema(db)
@@ -29,6 +29,10 @@ class LocalDb(context: Context) : SQLiteOpenHelper(context, "scienceos.db", null
         }
         if (oldVersion < 9) {
             addColumnIfMissing(db, "notifications", "created_at", "INTEGER")
+        }
+        if (oldVersion < 10) {
+            addColumnIfMissing(db, "research_papers", "url", "TEXT")
+            addColumnIfMissing(db, "research_papers", "abstract", "TEXT")
         }
         seed(db)
     }
@@ -76,8 +80,31 @@ class LocalDb(context: Context) : SQLiteOpenHelper(context, "scienceos.db", null
         )
         db.execSQL(
             "CREATE TABLE IF NOT EXISTS research_papers (id TEXT PRIMARY KEY, project_id TEXT, title TEXT, " +
-                "authors TEXT, year INTEGER, journal TEXT, doi TEXT, abstract TEXT)"
+                "authors TEXT, year INTEGER, journal TEXT, doi TEXT, url TEXT, abstract TEXT)"
         )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS flashcards (id TEXT PRIMARY KEY, user_id TEXT, knowledge_point_id TEXT, " +
+                "course_id TEXT, front TEXT NOT NULL, back TEXT NOT NULL, tags_json TEXT, " +
+                "ease_factor REAL NOT NULL DEFAULT 2.5, interval_days REAL NOT NULL DEFAULT 0, " +
+                "repetitions INTEGER NOT NULL DEFAULT 0, lapses INTEGER NOT NULL DEFAULT 0, " +
+                "review_count INTEGER NOT NULL DEFAULT 0, due_at TEXT NOT NULL, last_reviewed_at TEXT, " +
+                "review_history_json TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, version INTEGER NOT NULL DEFAULT 1)"
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_flashcards_due ON flashcards(due_at)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_flashcards_kp ON flashcards(knowledge_point_id)")
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS notes (id TEXT PRIMARY KEY, user_id TEXT, title TEXT NOT NULL, " +
+                "content TEXT NOT NULL, tags_json TEXT, knowledge_point_id TEXT, course_id TEXT, " +
+                "created_at TEXT NOT NULL, updated_at TEXT NOT NULL, version INTEGER NOT NULL DEFAULT 1)"
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS note_links (id TEXT PRIMARY KEY, source_note_id TEXT NOT NULL, " +
+                "target_note_id TEXT, target_title TEXT NOT NULL, created_at TEXT NOT NULL, " +
+                "UNIQUE(source_note_id, target_title))"
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_notes_updated ON notes(updated_at)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_note_links_target ON note_links(target_note_id)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_note_links_title ON note_links(target_title)")
         db.execSQL(
             "CREATE TABLE IF NOT EXISTS research_records (id TEXT PRIMARY KEY, project_id TEXT, record_type TEXT, " +
                 "title TEXT, content TEXT, formula_latex TEXT)"

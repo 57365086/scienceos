@@ -567,4 +567,61 @@ export const MIGRATIONS: Migration[] = [
       `CREATE INDEX IF NOT EXISTS idx_textbook_course ON textbooks(course_title)`
     ],
   },
+  {
+    version: 11,
+    name: 'flashcards-sm2',
+    statements: [
+      `CREATE TABLE IF NOT EXISTS flashcards (
+        id                  TEXT PRIMARY KEY,
+        user_id             TEXT NOT NULL REFERENCES users(id),
+        knowledge_point_id  TEXT REFERENCES knowledge_points(id) ON DELETE SET NULL,
+        course_id           TEXT REFERENCES courses(id) ON DELETE SET NULL,
+        front               TEXT NOT NULL,
+        back                TEXT NOT NULL,
+        tags_json           TEXT,
+        ease_factor         REAL NOT NULL DEFAULT 2.5,
+        interval_days       REAL NOT NULL DEFAULT 0,
+        repetitions         INTEGER NOT NULL DEFAULT 0,
+        lapses              INTEGER NOT NULL DEFAULT 0,
+        review_count        INTEGER NOT NULL DEFAULT 0,
+        due_at              TEXT NOT NULL,
+        last_reviewed_at    TEXT,
+        review_history_json TEXT,
+        created_at          TEXT NOT NULL,
+        updated_at          TEXT NOT NULL,
+        version             INTEGER NOT NULL DEFAULT 1
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_flashcards_user_due ON flashcards(user_id, due_at)`,
+      `CREATE INDEX IF NOT EXISTS idx_flashcards_kp ON flashcards(knowledge_point_id)`
+    ],
+  },
+  {
+    version: 12,
+    name: 'markdown-notes-wikilinks',
+    statements: [
+      `CREATE TABLE IF NOT EXISTS notes (
+        id                  TEXT PRIMARY KEY,
+        user_id             TEXT NOT NULL REFERENCES users(id),
+        title               TEXT NOT NULL,
+        content             TEXT NOT NULL,
+        tags_json           TEXT,
+        knowledge_point_id  TEXT REFERENCES knowledge_points(id) ON DELETE SET NULL,
+        course_id           TEXT REFERENCES courses(id) ON DELETE SET NULL,
+        created_at          TEXT NOT NULL,
+        updated_at          TEXT NOT NULL,
+        version             INTEGER NOT NULL DEFAULT 1
+      )`,
+      `CREATE TABLE IF NOT EXISTS note_links (
+        id              TEXT PRIMARY KEY,
+        source_note_id  TEXT NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
+        target_note_id  TEXT REFERENCES notes(id) ON DELETE SET NULL,
+        target_title    TEXT NOT NULL,
+        created_at      TEXT NOT NULL,
+        UNIQUE(source_note_id, target_title)
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_notes_user_updated ON notes(user_id, updated_at)`,
+      `CREATE INDEX IF NOT EXISTS idx_note_links_target ON note_links(target_note_id)`,
+      `CREATE INDEX IF NOT EXISTS idx_note_links_title ON note_links(target_title)`
+    ],
+  },
 ];

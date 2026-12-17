@@ -38,15 +38,26 @@ cd native
 ## Android 目标 —— 已构建 APK ✅
 
 Android SDK 已便携安装到 `~/.scienceos/tools/android-sdk`（platforms;android-34 + build-tools;34.0.0，
-许可证已接受）。`composeApp` 已启用 `androidTarget()`，Android 端复用共享 UI（`App()`）+ `AndroidScienceOsApi`
-（HttpURLConnection 直连后端，模拟器用 `http://10.0.2.2:4173`，真机改为宿主机局域网 IP）。
+许可证已接受）。Android 端实际包含两套入口：
+- `WebActivity`（Launcher）：启动本地 `LocalHttpServer`（仅绑定 `127.0.0.1`，随机端口）并加载打包在
+  `build/generated/webAssets/` 的 Web 前端（构建时由 `syncWebAssets` 从仓库根 `public/` 复制），数据全部落在本地 SQLite（`LocalDb`，版本 10）。
+- `LocalHttpServer` + 各 Store：离线实现课程/复习/专注/计划/科研/记忆卡片 SM-2/Markdown 笔记与双向链接/
+  BibTeX 导出，以及联网的 OpenAlex DOI 元数据查询；未实现的外部依赖接口按原设计降级为空数组。
+- `MainActivity` / 共享 Compose UI 仍作为 Desktop(JVM) 与 Android 共用的实验性原生界面保留。
+
+同步 Web 资产：`gradle` 的 `merge*Assets` / lint 任务会通过 `syncWebAssets` 从仓库根目录 `public/` 复制到
+`composeApp/build/generated/webAssets/` 并声明为 assets 源集（`build.gradle.kts`），不在源码树中保留重复副本；
+在 `native/` 目录内单独构建时保证 `../public` 存在。
 
 ```bash
-# 构建（在纯 ASCII 路径，避免 AAPT2 非 ASCII 路径问题）
+# 构建（在纯 ASCII 路径 C:\ScienceOS\native，避免 AAPT2 非 ASCII 路径问题）
 $env:ANDROID_HOME="$env:USERPROFILE\.scienceos\tools\android-sdk"
 $env:JAVA_HOME="$env:USERPROFILE\.scienceos\tools\jdk"
-& "$env:USERPROFILE\.scienceos\tools\gradle\bin\gradle.bat" :composeApp:assembleDebug
-# 产物：composeApp/build/outputs/apk/debug/composeApp-debug.apk
+& "$env:USERPROFILE\.scienceos\tools\gradle\bin\gradle.bat" :composeApp:assembleRelease
+# 产物：composeApp/build/outputs/apk/release/composeApp-release.apk
 ```
 
-> 说明：本机无 Android 模拟器/真机，APK **已成功构建但未在设备上运行验证**。
+Release 构建会读取 `native/keystore.properties`（从 `~/.scienceos/keystore.properties` 复制，指向
+`~/.scienceos/tools/scienceos-release.keystore`）；构建完成后删除该临时副本与 ASCII 构建目录。
+
+> 说明：本机无 Android 模拟器/可用真机，APK **已成功构建并校验签名但未在设备上运行验证**。

@@ -729,3 +729,86 @@ export interface Textbook {
   updated_at: string;
   version: number;
 }
+
+// ---------- Flashcards (Anki/Mochi-inspired SM-2) ----------
+
+export interface Flashcard {
+  id: string;
+  user_id: string;
+  knowledge_point_id: string | null;
+  course_id: string | null;
+  front: string;
+  back: string;
+  tags_json: string | null;
+  ease_factor: number;
+  interval_days: number;
+  repetitions: number;
+  lapses: number;
+  review_count: number;
+  due_at: string;
+  last_reviewed_at: string | null;
+  review_history_json: string | null;
+  created_at: string;
+  updated_at: string;
+  version: number;
+}
+
+export interface FlashcardView extends Flashcard {
+  tags: string[];
+  knowledge_point_name: string | null;
+  is_due: boolean;
+}
+
+// ---------- Markdown notes & bidirectional links (Obsidian/Logseq/Joplin/HedgeDoc-inspired) ----------
+
+export interface Note {
+  id: string;
+  user_id: string;
+  title: string;
+  content: string;
+  tags_json: string | null;
+  knowledge_point_id: string | null;
+  course_id: string | null;
+  created_at: string;
+  updated_at: string;
+  version: number;
+}
+
+export interface NoteLinkView {
+  target_title: string;
+  target_note_id: string | null;
+  resolved: boolean;
+}
+
+export interface NoteBacklinkView {
+  source_note_id: string;
+  source_title: string;
+}
+
+export interface NoteDetail extends Note {
+  tags: string[];
+  knowledge_point_name: string | null;
+  outgoing: NoteLinkView[];
+  backlinks: NoteBacklinkView[];
+}
+
+export interface NoteListItem extends Note {
+  tags: string[];
+  knowledge_point_name: string | null;
+  backlink_count: number;
+  link_count: number;
+}
+
+// ---------- OpenAlex literature metadata (Zotero/OpenAlex-inspired) ----------
+
+export interface OpenAlexPaper {
+  title: string;
+  authors: string | null;
+  year: number | null;
+  journal: string | null;
+  doi: string | null;
+  url: string | null;
+  abstract: string | null;
+  openalex_id: string | null;
+  cited_by_count: number | null;
+}

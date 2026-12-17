@@ -1,5 +1,5 @@
 import type { Database } from '../db/database.js';
-import { getProject, getPaper, listPapersByProject, listRecordsByProject } from '../repos/research.repo.js';
+import { getProject, getPaper, listPapersByProject, listPapersByUser, listRecordsByProject } from '../repos/research.repo.js';
 import { getKnowledgePoint } from '../repos/course.repo.js';
 import { parseJson } from '../lib/util.js';
 import type { ResearchPaper, ResearchProjectDetail } from '../models/types.js';
@@ -70,4 +70,25 @@ export function getPaperWithBibtex(db: Database, paperId: string): { paper: Rese
   const paper = getPaper(db, paperId);
   if (!paper) return undefined;
   return { paper, bibtex: generateBibtex(paper) };
+}
+
+/** Zotero-style library export: concatenate all user papers as BibTeX entries with unique keys. */
+export function generateBibtexLibrary(db: Database, userId: string): { count: number; bibtex: string } {
+  const papers = listPapersByUser(db, userId);
+  const used = new Map<string, number>();
+  const entries = papers.map((paper) => {
+    let entry = generateBibtex(paper);
+    const keyMatch = entry.match(/^@article\{([^,]+),/);
+    if (keyMatch) {
+      const baseKey = keyMatch[1];
+      const seen = used.get(baseKey) ?? 0;
+      used.set(baseKey, seen + 1);
+      if (seen > 0) {
+        const uniqueKey = `${baseKey}${String.fromCharCode(96 + seen)}`;
+        entry = entry.replace(`@article{${baseKey},`, `@article{${uniqueKey},`);
+      }
+    }
+    return entry;
+  });
+  return { count: papers.length, bibtex: entries.join('\n\n') };
 }

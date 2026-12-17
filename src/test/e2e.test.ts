@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -824,5 +825,200 @@ test('graph: edges validate nodes, reject self-loops/cycles, and keep paths fini
     assert.deepEqual(r.json.map((s: any) => s.course.id), [a.id, b.id, c.id], 'learning path ordered foundations first');
   } finally {
     await srv.close();
+  }
+});
+
+test('flashcards: SM-2 scheduling, validation, CRUD and knowledge-point generation', async () => {
+  const srv = await startServer(':memory:');
+  try {
+    let r = await req(srv.base, 'POST', '/api/cards', { front: '  ', back: 'x' });
+    assert.equal(r.status, 400, 'empty front rejected');
+    r = await req(srv.base, 'POST', '/api/cards', { front: 'Q', back: 'A', knowledge_point_id: 'missing-kp' });
+    assert.equal(r.status, 404, 'unknown knowledge point rejected');
+
+    r = await req(srv.base, 'POST', '/api/cards', {
+      front: '2 + 2 = ?', back: '4', tags: ['math', '基础', 'math'],
+    });
+    assert.equal(r.status, 201);
+    const card = r.json;
+    assert.deepEqual(card.tags, ['math', '基础'], 'tags deduped');
+    assert.equal(card.repetitions, 0);
+    assert.equal(card.is_due, true);
+
+    r = await req(srv.base, 'GET', '/api/cards/due');
+    assert.ok(r.json.some((c: any) => c.id === card.id), 'new card is due immediately');
+
+    r = await req(srv.base, 'POST', `/api/cards/${card.id}/review`, { rating: 5 });
+    assert.equal(r.status, 400, 'invalid rating rejected');
+
+    r = await req(srv.base, 'POST', `/api/cards/${card.id}/review`, { rating: 3 });
+    assert.equal(r.status, 200);
+    assert.equal(r.json.repetitions, 1);
+    assert.equal(r.json.interval_days, 1);
+    assert.equal(r.json.review_count, 1);
+    assert.ok(new Date(r.json.due_at).getTime() > Date.now() + 23 * 3600 * 1000, 'good schedules next day');
+
+    r = await req(srv.base, 'POST', `/api/cards/${card.id}/review`, { rating: 3 });
+    assert.equal(r.json.repetitions, 2);
+    assert.equal(r.json.interval_days, 3, 'second good review uses 3-day step');
+
+    r = await req(srv.base, 'POST', `/api/cards/${card.id}/review`, { rating: 1 });
+    assert.equal(r.json.repetitions, 0);
+    assert.equal(r.json.lapses, 1);
+    assert.equal(r.json.interval_days, 0);
+    assert.ok(new Date(r.json.due_at).getTime() <= Date.now() + 15 * 60 * 1000, 'again schedules 10-minute relearn');
+
+    r = await req(srv.base, 'PATCH', `/api/cards/${card.id}`, { front: 'updated question?' });
+    assert.equal(r.status, 200);
+    assert.equal(r.json.front, 'updated question?');
+
+    const course = (await req(srv.base, 'POST', '/api/courses', { title: '卡片课程' })).json;
+    const kp = (await req(srv.base, 'POST', `/api/courses/${course.id}/knowledge-points`, {
+      name: '熵增原理', definition: '孤立系统熵不减', formula_latex: '\\Delta S \\ge 0',
+    })).json;
+    r = await req(srv.base, 'POST', `/api/cards/from-kp/${kp.id}`);
+    assert.equal(r.status, 201);
+    assert.equal(r.json.front, '熵增原理');
+    assert.ok(r.json.back.includes('孤立系统熵不减'));
+    assert.equal(r.json.knowledge_point_id, kp.id);
+
+    r = await req(srv.base, 'DELETE', `/api/cards/${card.id}`);
+    assert.equal(r.status, 204);
+    r = await req(srv.base, 'DELETE', `/api/cards/${card.id}`);
+    assert.equal(r.status, 404, 'deleting twice returns 404');
+
+    r = await req(srv.base, 'GET', '/api/export');
+    assert.ok(r.json.flashcards.length >= 1, 'flashcards included in full export');
+  } finally {
+    await srv.close();
+  }
+});
+
+test('notes: wiki links, backlinks, validation, markdown export and link cleanup', async () => {
+  const srv = await startServer(':memory:');
+  try {
+    let r = await req(srv.base, 'POST', '/api/notes', { title: '   ', content: 'x' });
+    assert.equal(r.status, 400, 'empty title rejected');
+
+    r = await req(srv.base, 'POST', '/api/notes', {
+      title: '笔记 B', content: '参见 [[笔记 A]] 与 [[不存在的笔记]] 以及 [[笔记 A|别名]]',
+    });
+    assert.equal(r.status, 201);
+    const b = r.json;
+    assert.equal(b.outgoing.length, 2, 'duplicate wiki links deduped');
+    assert.ok(b.outgoing.every((l: any) => !l.resolved), 'unresolved before target exists');
+
+    r = await req(srv.base, 'POST', '/api/notes', {
+      title: '笔记 a', content: '# 笔记 A\n\n内容 $E=mc^2$',
+    });
+    assert.equal(r.status, 201);
+    const a = r.json;
+    assert.equal(a.backlinks.length, 1, 'case-insensitive title resolves backlink');
+    assert.equal(a.backlinks[0].source_note_id, b.id);
+
+    r = await req(srv.base, 'GET', `/api/notes/${b.id}`);
+    assert.ok(r.json.outgoing.some((l: any) => l.resolved && l.target_note_id === a.id), 'outgoing link resolved');
+
+    r = await req(srv.base, 'POST', '/api/notes', { title: '笔记 A', content: 'duplicate title' });
+    assert.equal(r.status, 409, 'duplicate title rejected case-insensitively');
+
+    r = await req(srv.base, 'PATCH', `/api/notes/${b.id}`, {
+      title: '笔记 B2', content: '更新后仍链接 [[笔记 A]]', tags: ['复习'],
+    });
+    assert.equal(r.status, 200);
+    assert.equal(r.json.title, '笔记 B2');
+    assert.deepEqual(r.json.tags, ['复习']);
+
+    r = await req(srv.base, 'GET', `/api/notes/${a.id}`);
+    assert.equal(r.json.backlinks[0].source_title, '笔记 B2', 'backlink reflects renamed source');
+
+    r = await req(srv.base, 'GET', '/api/notes');
+    assert.equal(r.json.length, 2);
+
+    const exportRes = await fetch(srv.base + '/api/notes/export/markdown');
+    assert.equal(exportRes.status, 200);
+    assert.ok((exportRes.headers.get('content-type') || '').includes('text/markdown'));
+    const md = await exportRes.text();
+    assert.ok(md.includes('# 笔记 A'));
+    assert.ok(md.includes('[[笔记 A]]'));
+
+    const singleRes = await fetch(srv.base + `/api/notes/${a.id}/markdown`);
+    assert.equal(singleRes.status, 200);
+    assert.ok((await singleRes.text()).includes('# 笔记 a'));
+
+    r = await req(srv.base, 'DELETE', `/api/notes/${a.id}`);
+    assert.equal(r.status, 204);
+    r = await req(srv.base, 'GET', `/api/notes/${b.id}`);
+    assert.ok(r.json.outgoing.every((l: any) => !l.resolved), 'deleting target makes links unresolved');
+
+    r = await req(srv.base, 'GET', '/api/export');
+    assert.equal(r.json.notes.length, 1);
+    assert.equal(r.json.note_links.length, 1);
+  } finally {
+    await srv.close();
+  }
+});
+
+test('research: OpenAlex DOI lookup/import and BibTeX library export (hermetic mock)', async () => {
+  const mock = createServer((req, res) => {
+    if (req.url && req.url.includes('10.9999')) {
+      res.writeHead(404, { 'content-type': 'application/json' });
+      res.end('{}');
+      return;
+    }
+    const work = {
+      id: 'https://openalex.org/W123',
+      doi: 'https://doi.org/10.1000/test',
+      display_name: 'Test Work',
+      publication_year: 2024,
+      cited_by_count: 7,
+      authorships: [
+        { author: { display_name: 'Ada Lovelace' } },
+        { author: { display_name: 'Alan Turing' } },
+      ],
+      primary_location: { source: { display_name: 'Journal of Tests' }, landing_page_url: 'https://example.org/work' },
+      abstract_inverted_index: { Hello: [0], world: [1], 'abstract.': [2] },
+    };
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify(work));
+  });
+  await new Promise<void>((resolve) => mock.listen(0, '127.0.0.1', resolve));
+  const mockAddr = mock.address() as AddressInfo;
+  const prevBase = process.env.SCIENCEOS_OPENALEX_BASE_URL;
+  process.env.SCIENCEOS_OPENALEX_BASE_URL = `http://127.0.0.1:${mockAddr.port}`;
+  const srv = await startServer(':memory:');
+  try {
+    const project = (await req(srv.base, 'POST', '/api/research/projects', { title: '文献测试' })).json;
+    let r = await req(srv.base, 'GET', '/api/research/openalex?doi=not-a-doi');
+    assert.equal(r.status, 400, 'invalid DOI rejected');
+
+    r = await req(srv.base, 'GET', '/api/research/openalex?doi=' + encodeURIComponent('https://doi.org/10.1000/test'));
+    assert.equal(r.status, 200);
+    assert.equal(r.json.title, 'Test Work');
+    assert.equal(r.json.authors, 'Ada Lovelace, Alan Turing');
+    assert.equal(r.json.year, 2024);
+    assert.equal(r.json.journal, 'Journal of Tests');
+    assert.equal(r.json.doi, '10.1000/test');
+    assert.equal(r.json.abstract, 'Hello world abstract.');
+
+    r = await req(srv.base, 'POST', `/api/research/projects/${project.id}/papers/openalex`, { doi: '10.1000/test' });
+    assert.equal(r.status, 201);
+    assert.equal(r.json.title, 'Test Work');
+    assert.equal(r.json.project_id, project.id);
+    assert.equal(r.json.doi, '10.1000/test');
+
+    r = await req(srv.base, 'GET', '/api/research/openalex?doi=' + encodeURIComponent('10.9999/missing'));
+    assert.equal(r.status, 404, 'OpenAlex 404 surfaced');
+
+    r = await req(srv.base, 'GET', '/api/research/biblio');
+    assert.equal(r.status, 200);
+    assert.equal(r.json.count, 1);
+    assert.ok(r.json.bibtex.includes('@article{'));
+    assert.ok(r.json.bibtex.includes('Test Work'));
+  } finally {
+    await srv.close();
+    await new Promise<void>((resolve) => mock.close(() => resolve()));
+    if (prevBase === undefined) delete process.env.SCIENCEOS_OPENALEX_BASE_URL;
+    else process.env.SCIENCEOS_OPENALEX_BASE_URL = prevBase;
   }
 });

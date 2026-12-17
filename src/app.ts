@@ -13,6 +13,8 @@ import { aiCallsRouter, aiStatusRouter, tutorRouter } from './routes/tutor.js';
 import { masteryRouter, plannerRouter, reviewsRouter } from './routes/planner.js';
 import { gamificationRouter, notificationsRouter } from './routes/gamification.js';
 import { researchRouter } from './routes/research.js';
+import { cardsRouter } from './routes/cards.js';
+import { notesRouter } from './routes/notes.js';
 import { listTextbooks } from './repos/textbook.repo.js';
 import { exportUserData } from './services/export.service.js';
 import { DEFAULT_USER_ID } from './repos/user.repo.js';
@@ -66,6 +68,8 @@ export function createApp(options: AppOptions): express.Express {
   app.use('/api/gamification', gamificationRouter(ctx));
   app.use('/api/notifications', notificationsRouter(ctx));
   app.use('/api/research', researchRouter(ctx));
+  app.use('/api/cards', cardsRouter(ctx));
+  app.use('/api/notes', notesRouter(ctx));
 
   // 教材库（合法开放资源）
   app.get('/api/textbooks', (req, res) => {

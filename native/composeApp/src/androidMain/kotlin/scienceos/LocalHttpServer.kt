@@ -31,6 +31,8 @@ class LocalHttpServer(
     private val graph: GraphStore,
     private val research: ResearchStore,
 ) {
+    private val cards = FlashcardStore(db)
+    private val notes = NoteStore(db)
     private var server: ServerSocket? = null
     private var executor: ExecutorService? = null
     val port: Int get() = server?.localPort ?: -1
@@ -123,6 +125,9 @@ class LocalHttpServer(
 
                 val result = try {
                     route(method, rawPath, body)
+                } catch (e: ApiProblem) {
+                    val payload = buildJsonObject { put("error", e.message ?: "request failed") }.toString().toByteArray()
+                    Triple(e.status, "application/json", payload)
                 } catch (e: Exception) {
                     Log.e(TAG, "request failed: $method $rawPath", e)
                     Triple(500, "application/json", "{\"error\":\"internal server error\"}".toByteArray())
@@ -167,10 +172,15 @@ class LocalHttpServer(
     private fun writeResponse(s: Socket, status: Int, contentType: String, bytes: ByteArray) {
         val reason = when (status) {
             200 -> "OK"
+            201 -> "Created"
+            204 -> "No Content"
+            400 -> "Bad Request"
             403 -> "Forbidden"
             404 -> "Not Found"
+            409 -> "Conflict"
             413 -> "Payload Too Large"
             500 -> "Internal Server Error"
+            502 -> "Bad Gateway"
             else -> "Error"
         }
         val out = s.getOutputStream()
@@ -243,8 +253,11 @@ class LocalHttpServer(
     }
 
     private fun json(o: JsonObject): Triple<Int, String, ByteArray> = Triple(200, "application/json", o.toString().toByteArray())
+    private fun created(o: JsonObject): Triple<Int, String, ByteArray> = Triple(201, "application/json", o.toString().toByteArray())
     private fun jsonArr(a: JsonArray): Triple<Int, String, ByteArray> = Triple(200, "application/json", a.toString().toByteArray())
     private fun ok(body: String) = Triple(200, "application/json", body.toByteArray())
+    private fun noContent() = Triple(204, "application/json", ByteArray(0))
+    private fun markdown(text: String) = Triple(200, "text/markdown; charset=utf-8", text.toByteArray(Charsets.UTF_8))
     private fun notFound() = Triple(404, "application/json", "{\"error\":\"not found\"}".toByteArray())
     private fun badRequest(message: String) = Triple(400, "application/json", "{\"error\":\"${message.replace("\"", "'")}\"}".toByteArray())
     private fun conflict(message: String) = Triple(409, "application/json", "{\"error\":\"${message.replace("\"", "'")}\"}".toByteArray())
@@ -341,6 +354,27 @@ class LocalHttpServer(
             p == "knowledge-points" -> return knowledgePointList()
             seg.size == 2 && seg[0] == "knowledge-points" -> return knowledgePointDetail(seg[1])
 
+            // ---- flashcards (SM-2) ----
+            p == "cards" && method == "GET" -> return jsonArr(cards.list())
+            p == "cards/due" && method == "GET" -> return jsonArr(cards.listDue())
+            p == "cards" && method == "POST" -> return cardCreate(body)
+            seg.size == 3 && seg[0] == "cards" && seg[1] == "from-kp" && method == "POST" -> return created(cards.fromKnowledgePoint(seg[2]))
+            seg.size == 3 && seg[0] == "cards" && seg[2] == "review" && method == "POST" -> return cardReview(seg[1], body)
+            seg.size == 2 && seg[0] == "cards" && method == "PATCH" -> return cardUpdate(seg[1], body)
+            seg.size == 2 && seg[0] == "cards" && method == "DELETE" -> return if (cards.delete(seg[1])) noContent() else notFound()
+
+            // ---- markdown notes + wiki links ----
+            p == "notes" && method == "GET" -> return jsonArr(notes.list(params["knowledge_point_id"]?.trim()?.takeIf { it.isNotEmpty() }))
+            p == "notes/export/markdown" && method == "GET" -> return markdown(notes.exportAllMarkdown())
+            p == "notes" && method == "POST" -> return noteCreate(body)
+            seg.size == 3 && seg[0] == "notes" && seg[2] == "markdown" && method == "GET" -> return markdown(notes.exportOneMarkdown(seg[1]))
+            seg.size == 2 && seg[0] == "notes" && method == "GET" -> return json(notes.detail(seg[1]))
+            seg.size == 2 && seg[0] == "notes" && method == "PATCH" -> return noteUpdate(seg[1], body)
+            seg.size == 2 && seg[0] == "notes" && method == "DELETE" -> {
+                notes.delete(seg[1])
+                return noContent()
+            }
+
             // ---- focus ----
             p == "focus-tasks" && method == "GET" -> return focusList()
             p == "focus-tasks" && method == "POST" -> return focusCreate(body)
@@ -355,8 +389,23 @@ class LocalHttpServer(
             seg.size == 3 && seg[0] == "focus-tasks" && method == "POST" -> return focusAction(seg[1], seg[2])
 
             // ---- research ----
+            p == "research/biblio" && method == "GET" -> {
+                val (count, bibtex) = research.bibtexLibrary()
+                return json(buildJsonObject { put("count", count); put("bibtex", bibtex) })
+            }
+            p == "research/openalex" && method == "GET" -> return json(openAlexJson(research.lookupOpenAlex(params["doi"] ?: "")))
             p == "research/projects" && method == "GET" -> return researchList()
             p == "research/projects" && method == "POST" -> return researchCreate(body)
+            seg.size == 4 && seg[0] == "research" && seg[1] == "projects" && seg[3] == "openalex" && method == "POST" ->
+                return researchAddPaperOpenAlex(seg[2], body)
+            seg.size == 4 && seg[0] == "research" && seg[1] == "projects" && seg[3] == "papers" && method == "POST" ->
+                return researchAddPaper(seg[2], body)
+            seg.size == 4 && seg[0] == "research" && seg[1] == "projects" && seg[3] == "records" && method == "POST" ->
+                return researchAddRecord(seg[2], body)
+            seg.size == 4 && seg[0] == "research" && seg[1] == "papers" && seg[3] == "bibtex" && method == "GET" -> {
+                val bibtex = research.paperBibtex(seg[2]) ?: return notFound()
+                return json(buildJsonObject { put("bibtex", bibtex) })
+            }
             seg.size == 3 && seg[0] == "research" && seg[1] == "projects" && method == "GET" -> return researchDetail(seg[2])
 
             // ---- gamification / notifications / planner ----
@@ -721,22 +770,26 @@ class LocalHttpServer(
             "SELECT id, title, description, research_question, hypothesis, method, results, conclusion, status, progress, subject_ids_json, knowledge_point_ids_json FROM research_projects WHERE id = ?",
             arrayOf(id)
         ).use { c -> if (c.moveToFirst()) c else null } ?: return notFound()
-        val papers = db.readableDatabase.rawQuery("SELECT id, title, authors, year, journal, doi FROM research_papers WHERE project_id = ?", arrayOf(id)).use { c ->
+        val papers = db.readableDatabase.rawQuery("SELECT id, title, authors, year, journal, doi, url, abstract FROM research_papers WHERE project_id = ? ORDER BY rowid DESC", arrayOf(id)).use { c ->
             val l = mutableListOf<JsonObject>()
             while (c.moveToNext()) l.add(buildJsonObject {
                 put("id", c.getString(0)); put("title", c.getString(1))
+                put("project_id", id)
                 put("authors", if (c.isNull(2)) JsonNull else JsonPrimitive(c.getString(2)))
                 put("year", if (c.isNull(3)) JsonNull else JsonPrimitive(c.getInt(3)))
                 put("journal", if (c.isNull(4)) JsonNull else JsonPrimitive(c.getString(4)))
                 put("doi", if (c.isNull(5)) JsonNull else JsonPrimitive(c.getString(5)))
-                put("reading_status", "UNREAD")
+                put("url", if (c.isNull(6)) JsonNull else JsonPrimitive(c.getString(6)))
+                put("abstract", if (c.isNull(7)) JsonNull else JsonPrimitive(c.getString(7)))
+                put("reading_status", "TODO")
             })
             l
         }
-        val records = db.readableDatabase.rawQuery("SELECT id, record_type, title, content, formula_latex FROM research_records WHERE project_id = ?", arrayOf(id)).use { c ->
+        val records = db.readableDatabase.rawQuery("SELECT id, record_type, title, content, formula_latex FROM research_records WHERE project_id = ? ORDER BY rowid DESC", arrayOf(id)).use { c ->
             val l = mutableListOf<JsonObject>()
             while (c.moveToNext()) l.add(buildJsonObject {
                 put("id", c.getString(0)); put("record_type", c.getString(1)); put("title", c.getString(2))
+                put("project_id", id)
                 put("content", if (c.isNull(3)) JsonNull else JsonPrimitive(c.getString(3)))
                 put("formula_latex", if (c.isNull(4)) JsonNull else JsonPrimitive(c.getString(4)))
             })
@@ -1024,6 +1077,107 @@ class LocalHttpServer(
         if (!exists) return notFound()
         db.writableDatabase.execSQL("UPDATE notifications SET status = ? WHERE id = ?", arrayOf<Any?>(status, id))
         return json(buildJsonObject { put("id", id); put("status", status) })
+    }
+
+    // ---------- web feature helpers: cards / notes / OpenAlex / BibTeX ----------
+
+    private fun bodyObject(body: String): JsonObject = jsonObjectOf(body) ?: buildJsonObject { }
+
+    private fun cardCreate(body: String): Triple<Int, String, ByteArray> =
+        created(cards.create(bodyObject(body)))
+
+    private fun cardUpdate(id: String, body: String): Triple<Int, String, ByteArray> =
+        json(cards.update(id, bodyObject(body)))
+
+    private fun cardReview(id: String, body: String): Triple<Int, String, ByteArray> {
+        val el = bodyObject(body)["rating"]
+        val rating = (el as? JsonPrimitive)?.takeIf { it !is JsonNull }?.content?.toIntOrNull()
+            ?: throw ApiProblem(400, "rating must be 1..4")
+        return json(cards.review(id, rating))
+    }
+
+    private fun noteCreate(body: String): Triple<Int, String, ByteArray> =
+        created(notes.create(bodyObject(body)))
+
+    private fun noteUpdate(id: String, body: String): Triple<Int, String, ByteArray> =
+        json(notes.update(id, bodyObject(body)))
+
+    private fun nullableStringJson(value: String?): JsonElement =
+        if (value == null) JsonNull else JsonPrimitive(value)
+
+    private fun nullableIntJson(value: Int?): JsonElement =
+        if (value == null) JsonNull else JsonPrimitive(value)
+
+    private fun openAlexJson(meta: OpenAlexMeta): JsonObject = buildJsonObject {
+        put("title", meta.title)
+        put("authors", nullableStringJson(meta.authors))
+        put("year", nullableIntJson(meta.year))
+        put("journal", nullableStringJson(meta.journal))
+        put("doi", nullableStringJson(meta.doi))
+        put("url", nullableStringJson(meta.url))
+        put("abstract", nullableStringJson(meta.abstract))
+        put("openalex_id", nullableStringJson(meta.openalexId))
+        put("cited_by_count", nullableIntJson(meta.citedByCount))
+    }
+
+    private fun paperJson(projectId: String, p: ResearchPaper, url: String?, abstract: String?): JsonObject = buildJsonObject {
+        put("id", p.id)
+        put("project_id", projectId)
+        put("title", p.title)
+        put("authors", nullableStringJson(p.authors))
+        put("year", nullableIntJson(p.year))
+        put("journal", nullableStringJson(p.journal))
+        put("doi", nullableStringJson(p.doi))
+        put("url", nullableStringJson(url))
+        put("abstract", nullableStringJson(abstract))
+        put("reading_status", "TODO")
+    }
+
+    private fun researchAddPaper(projectId: String, body: String): Triple<Int, String, ByteArray> {
+        if (!research.projectExists(projectId)) return notFound()
+        val obj = bodyObject(body)
+        val title = obj.stringOrNull("title")?.trim()
+        if (title.isNullOrEmpty()) throw ApiProblem(400, "title is required")
+        val authors = obj.optStringField("authors")
+        val yearEl = obj["year"]
+        val year = if (yearEl == null || yearEl is JsonNull) null
+        else (yearEl as? JsonPrimitive)?.content?.trim()?.takeIf { it.isNotEmpty() }
+        val journal = obj.optStringField("journal")
+        val doi = obj.optStringField("doi")
+        val url = obj.optStringField("url")
+        val abstract = obj.optStringField("abstract")
+        val p = research.addPaperFull(projectId, title, authors, year, journal, doi, url, abstract)
+        return created(paperJson(projectId, p, url, abstract))
+    }
+
+    private fun researchAddPaperOpenAlex(projectId: String, body: String): Triple<Int, String, ByteArray> {
+        if (!research.projectExists(projectId)) return notFound()
+        val obj = bodyObject(body)
+        val meta = research.lookupOpenAlex(obj.stringOrNull("doi") ?: "")
+        val p = research.addPaperFull(
+            projectId, meta.title, meta.authors, meta.year?.toString(), meta.journal,
+            meta.doi, meta.url, meta.abstract
+        )
+        return created(paperJson(projectId, p, meta.url, meta.abstract))
+    }
+
+    private fun researchAddRecord(projectId: String, body: String): Triple<Int, String, ByteArray> {
+        if (!research.projectExists(projectId)) return notFound()
+        val obj = bodyObject(body)
+        val title = obj.stringOrNull("title")?.trim()
+        if (title.isNullOrEmpty()) throw ApiProblem(400, "title is required")
+        val type = obj.stringOrNull("record_type")?.trim()?.takeIf { it.isNotEmpty() } ?: "NOTE"
+        val content = obj.optStringField("content") ?: ""
+        val formula = obj.optStringField("formula_latex") ?: ""
+        val r = research.addRecord(projectId, type, title, content, formula)
+        return created(buildJsonObject {
+            put("id", r.id)
+            put("project_id", projectId)
+            put("record_type", r.recordType)
+            put("title", r.title)
+            put("content", nullableStringJson(r.content))
+            put("formula_latex", nullableStringJson(r.formulaLatex))
+        })
     }
 
     private fun parseQuery(q: String): Map<String, String> {

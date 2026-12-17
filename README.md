@@ -2,7 +2,7 @@
 
 Universal Interdisciplinary Science Learning Operating System —— 个人科学知识操作系统。
 
-本仓库是 ScienceOS 的**可运行 MVP（Phase 1 + 端到端演示）**。
+本仓库是 ScienceOS 的**可运行 MVP**：Phase 1–11 全部完成，并在不引入题库/考试功能的前提下，参考 Anki / Mochi / Obsidian / Logseq / Joplin / HedgeDoc / Zotero / OpenAlex 等开源项目补充了记忆卡片、Markdown 双向链接笔记与文献元数据能力。
 
 ## 重要说明：技术栈替代决策
 
@@ -87,6 +87,11 @@ public/                    # 前端 SPA（index.html / styles.css / app.js）
   阅读状态、标签）、研究记录（笔记/实验/知识卡片/数据集/问题，含 LaTeX 公式）、项目关联多学科与知识点；
   不擅自抓取/保存论文全文（仅存用户录入的元数据）。API：`/api/research/{projects,papers,records}`。
 - **教材库**：`/api/textbooks` 与课程详情中的教材关联，仅收录合法开放/免费教材清单（不涉及盗版）。
+- **开源启发增强（不涉及题库/考试）**：
+  - **记忆卡片 SM-2**（参考 Anki / Mochi）：`flashcards` 表（迁移 11），支持重来/困难/记得/简单四档评级、ease factor、间隔天数、遗忘次数与复习历史；可从知识点一键生成卡片。API：`/api/cards`（GET/POST/PATCH/DELETE、`/due`、`/from-kp/:kpId`、`/:id/review`）。与既有 FSRS-lite 知识点复习并存、互不替代。
+  - **Markdown 笔记与双向链接**（参考 Obsidian / Logseq / Joplin / HedgeDoc）：`notes` + `note_links` 表（迁移 12），本地优先保存 Markdown，支持 `[[Wiki 链接]]` / `[[目标|别名]]` 大小写不敏感解析与反向链接，支持整库/单篇 Markdown 导出。API：`/api/notes`（GET/POST/PATCH/DELETE、`/export/markdown`、`/:id/markdown`）。
+  - **文献元数据与 BibTeX 库导出**（参考 Zotero / OpenAlex）：`GET /api/research/openalex?doi=...` 按 DOI 获取公开元数据（标题/作者/年份/期刊/摘要/被引次数），`POST /api/research/projects/:id/papers/openalex` 一键导入文献；`GET /api/research/biblio` 导出全库 BibTeX（重复 citekey 自动去重），`GET /api/research/papers/:id/bibtex` 导出单篇。仅保存公开元数据，不下载论文全文。
+  - **Android 本地同构**：Android 端 `LocalDb` 升到 v10，`LocalHttpServer` 实现上述全部 `/api/cards`、`/api/notes`、`/api/research/biblio|openalex|papers|records` 接口（OpenAlex 需要联网，其余离线可用）；Android WebView 导出改为可复制的导出面板，避免 Blob 下载受限。
 - **Phase 11 质量与发布**：用户数据全量导出 `/api/export`（PART 21）、端到端测试（含数据安全级联删除、
   错误恢复任务重跑、学习路径性能）、PART 23 验收清单见 [ACCEPTANCE.md](./ACCEPTANCE.md)。
 - REST API：`/api/health`、`/api/subjects`、`/api/dashboard`、`/api/courses`（增/查/PATCH/章节/知识点）、
@@ -116,7 +121,7 @@ npm run seed         # 写入演示课程（可选）
 ## 原生客户端（Android/Desktop · KMP + Compose Multiplatform）
 
 `native/` 目录为原生客户端（共享 Compose UI + API 客户端，desktop/android 双目标）。
-**Desktop(JVM) 目标已在本机验证：编译成功 + `gradle :composeApp:run` 启动并连接后端**；Android 目标脚手架就绪（需 Android SDK）。
+**Desktop(JVM) 目标已在本机验证：编译成功 + `gradle :composeApp:run` 启动并连接后端**；Android 目标使用 `WebActivity` 加载打包的 Web 前端 + 本地 `LocalHttpServer`/SQLite（无需远程后端，已支持记忆卡片、Markdown 笔记、BibTeX 与 OpenAlex 导入）。
 工具链已便携安装到 `~/.scienceos/tools`（JDK 17 + Gradle 8.10.2，因 Maven Central 直连超时改用镜像源）。
 详见 [native/README.md](./native/README.md)。
 
@@ -130,12 +135,15 @@ npm run seed         # 写入演示课程（可选）
 - 复习算法为 **FSRS-lite**（指数遗忘曲线 + 分级稳定性），非完整 FSRS v5 优化器。
 - 通知为**应用内**通知（无 Android WorkManager/桌面系统通知）；不承诺 OS 休眠期间严格准点送达。
 - 科研工作台不抓取/保存论文全文，仅管理用户录入的元数据；PDF 标注未实现（无 PDF 解析依赖）。
-- B 站接入仅覆盖公开视频元数据与官方嵌入播放器；登录/会员/嵌入权限由 B 站平台自身强制，不绕过。
-- 原生客户端位于 `native/`：Desktop(JVM) 目标已验证构建/运行；Android 目标可构建 APK，但未在真机/模拟器上运行验证。
+- 记忆卡片使用经典 **SM-2**（与既有 FSRS-lite 知识点复习并存）；不含 Anki 的牌组层级、图片/音频挖空或 FSRS 优化器；不包含题库/考试。
+- Markdown 笔记渲染支持标题、列表、引用、代码块、强调、链接、Wiki 链接与 `$LaTeX$`，非完整 CommonMark；暂不支持附件上传；导出在 Android WebView 中以可复制面板呈现。
+- OpenAlex 查询为可选联网能力（`SCIENCEOS_OPENALEX_BASE_URL` 可覆盖），离线或上游失败时返回错误且不编造文献；仅保存公开元数据。
+- B 站接入仅覆盖公开视频元数据与官方嵌入播放器；不集成任何视频下载/去水印行为。
+- 原生客户端位于 `native/`：Desktop(JVM) 目标已验证构建/运行；Android 目标可构建签名 APK，但未在真机/模拟器上完成完整运行验证。
 - LaTeX 通过 KaTeX CDN 渲染；离线时退化为原文显示。
 - 单用户（默认用户 `learner`）。
 
 ## 下一阶段计划
 
-Phase 1–11 已完成（可运行 MVP + 10 次版本化迁移 + 端到端测试）。后续可选方向：
-教材自动匹配、题库/考试（PART 8）、云同步与多用户/鉴权（PART 19/21）、严格/受控专注（需 OS 权限）、PDF 标注。
+当前仓库状态：Phase 1–11 已完成（可运行 MVP + 12 次版本化迁移 + 26 个端到端测试），并包含上述开源启发增强。后续可选方向：
+教材自动匹配、题库/考试（PART 8，当前明确不做）、云同步与多用户/鉴权（PART 19/21）、严格/受控专注（需 OS 权限）、PDF 标注。
