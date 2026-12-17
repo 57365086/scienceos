@@ -1,11 +1,11 @@
 import { Router, type Request, type Response, type NextFunction } from 'express';
 import type { Database } from '../db/database.js';
 import { DEFAULT_USER_ID } from '../repos/user.repo.js';
-import { ensureReviewItem, listAll, listDue, review, setMasteryDimension } from '../services/review.service.js';
+import { ensureReviewItem, listAll, listDue, review, setMasteryDimension, toView } from '../services/review.service.js';
 import { generatePlan } from '../services/planner.service.js';
 import { getPlanForDate, getPlanTask, updatePlanTaskStatus } from '../repos/planner.repo.js';
 import { recordLearningEvent } from '../repos/learning.repo.js';
-import { getCourse } from '../repos/course.repo.js';
+import { getCourse, getKnowledgePoint } from '../repos/course.repo.js';
 import { recordActivity } from '../services/gamification.service.js';
 import { ApiError } from '../services/focus.service.js';
 import type { ReviewRating } from '../models/types.js';
@@ -32,8 +32,11 @@ export function reviewsRouter(ctx: RouteContext): Router {
 
   r.post('/', (req, res) => {
     const b = req.body ?? {};
-    if (typeof b.knowledge_point_id !== 'string') throw new ApiError(400, 'knowledge_point_id is required');
-    res.status(201).json(ensureReviewItem(ctx.db, DEFAULT_USER_ID, b.knowledge_point_id));
+    if (typeof b.knowledge_point_id !== 'string' || b.knowledge_point_id.trim() === '') {
+      throw new ApiError(400, 'knowledge_point_id is required');
+    }
+    const item = ensureReviewItem(ctx.db, DEFAULT_USER_ID, b.knowledge_point_id);
+    res.status(201).json(toView(ctx.db, item));
   });
 
   r.post('/:kpId/review', (req, res) => {
@@ -49,8 +52,8 @@ export function masteryRouter(ctx: RouteContext): Router {
 
   r.patch('/:kpId', (req, res) => {
     const b = req.body ?? {};
-    if (typeof b.dimension !== 'string' || typeof b.value !== 'number') {
-      throw new ApiError(400, 'dimension (string) and value (0..1) are required');
+    if (typeof b.dimension !== 'string' || typeof b.value !== 'number' || !Number.isFinite(b.value)) {
+      throw new ApiError(400, 'dimension (string) and value (number in 0..1) are required');
     }
     res.json(setMasteryDimension(ctx.db, DEFAULT_USER_ID, req.params.kpId as string, b.dimension, b.value));
   });
@@ -86,7 +89,12 @@ export function plannerRouter(ctx: RouteContext): Router {
   r.post('/tasks/:id/complete', (req, res) => {
     const task = getPlanTask(ctx.db, req.params.id as string);
     if (!task) return res.status(404).json({ error: 'task not found' });
+    if (task.status !== 'PENDING') {
+      throw new ApiError(409, `task is already ${task.status}`);
+    }
     updatePlanTaskStatus(ctx.db, task.id, 'DONE');
+
+    let subjectId: string | undefined;
     if (task.ref_type === 'knowledge_point' && task.ref_id) {
       recordLearningEvent(ctx.db, {
         user_id: DEFAULT_USER_ID,
@@ -94,6 +102,8 @@ export function plannerRouter(ctx: RouteContext): Router {
         knowledge_point_id: task.ref_id,
         xp: 2,
       });
+      const kp = getKnowledgePoint(ctx.db, task.ref_id);
+      subjectId = kp ? getCourse(ctx.db, kp.course_id)?.subject_id ?? undefined : undefined;
     } else if (task.ref_type === 'course' && task.ref_id) {
       recordLearningEvent(ctx.db, {
         user_id: DEFAULT_USER_ID,
@@ -101,14 +111,15 @@ export function plannerRouter(ctx: RouteContext): Router {
         course_id: task.ref_id,
         xp: 2,
       });
-      recordActivity(ctx.db, DEFAULT_USER_ID, {
-        xp: 2,
-        reason: '完成计划任务',
-        sourceType: 'plan_task',
-        sourceId: task.id,
-        subjectId: getCourse(ctx.db, task.ref_id)?.subject_id ?? undefined,
-      });
+      subjectId = getCourse(ctx.db, task.ref_id)?.subject_id ?? undefined;
     }
+    recordActivity(ctx.db, DEFAULT_USER_ID, {
+      xp: 2,
+      reason: '完成计划任务',
+      sourceType: 'plan_task',
+      sourceId: task.id,
+      subjectId,
+    });
     res.json(getPlanTask(ctx.db, task.id));
   });
 

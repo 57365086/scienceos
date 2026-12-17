@@ -9,13 +9,16 @@ class LocalScienceOsApi(
     private val research: ResearchStore,
 ) : ScienceOsApi, FocusApi, ReviewApi, GraphApi, ResearchApi, TextbookApi {
 
-    override suspend fun fetchDashboard(): Dashboard = Dashboard(
-        course_count = db.countCourses(),
-        knowledge_point_count = review.listKnowledgePoints().size,
-        total_completed_tasks = 0,
-        streak_days = 0,
-        total_focused_seconds = 0
-    )
+    override suspend fun fetchDashboard(): Dashboard {
+        val totals = db.completedTotals()
+        return Dashboard(
+            course_count = db.countCourses(),
+            knowledge_point_count = db.countAllKnowledgePoints(),
+            total_completed_tasks = totals.second,
+            streak_days = db.currentStreakDays(),
+            total_focused_seconds = totals.first.toInt()
+        )
+    }
 
     override suspend fun fetchCourses(): List<Course> = db.listCourses()
 

@@ -8,6 +8,8 @@ import {
   deleteEdge,
   listCrossDisciplinaryEdges,
   listEdges,
+  getPrerequisiteClosure,
+  resolveNode,
 } from '../repos/graph.repo.js';
 import {
   getCrossDisciplinary,
@@ -88,11 +90,33 @@ export function graphRouter(ctx: RouteContext): Router {
       if (typeof b.source_id !== 'string' || typeof b.target_id !== 'string') {
         throw new ApiError(400, 'source_id and target_id are required');
       }
+      const sourceId = b.source_id.trim();
+      const targetId = b.target_id.trim();
+      if (!sourceId || !targetId) {
+        throw new ApiError(400, 'source_id and target_id must be non-empty');
+      }
+      if (!resolveNode(ctx.db, source_type, sourceId)) {
+        throw new ApiError(400, `source ${source_type} ${sourceId} not found`);
+      }
+      if (!resolveNode(ctx.db, target_type, targetId)) {
+        throw new ApiError(400, `target ${target_type} ${targetId} not found`);
+      }
+      if (source_type === target_type && sourceId === targetId) {
+        throw new ApiError(400, 'self-loop edges are not allowed');
+      }
+      if (
+        relation_type === 'PREREQUISITE_OF' &&
+        source_type === 'course' &&
+        target_type === 'course' &&
+        getPrerequisiteClosure(ctx.db, sourceId).some((c) => c.id === targetId)
+      ) {
+        throw new ApiError(400, 'prerequisite edge would create a cycle');
+      }
       const edge = createEdge(ctx.db, {
         source_type,
-        source_id: b.source_id,
+        source_id: sourceId,
         target_type,
-        target_id: b.target_id,
+        target_id: targetId,
         relation_type: relation_type as RelationType,
         explanation: typeof b.explanation === 'string' ? b.explanation : null,
         confidence: b.confidence === 'HIGH' || b.confidence === 'LOW' ? b.confidence : 'MEDIUM',

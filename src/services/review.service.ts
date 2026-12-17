@@ -4,6 +4,7 @@ import { createReviewItem, getReviewItem, listDueReviewItems, listReviewItemsByU
 import { recordLearningEvent } from '../repos/learning.repo.js';
 import { parseJson } from '../lib/util.js';
 import { recordActivity } from './gamification.service.js';
+import { ApiError } from './focus.service.js';
 import type { MasteryDimensions, ReviewItem, ReviewItemView, ReviewRating } from '../models/types.js';
 
 const DAY_MS = 86400000;
@@ -46,7 +47,8 @@ export function currentRetrievability(item: ReviewItem): number {
 
 export function ensureReviewItem(db: Database, userId: string, knowledgePointId: string): ReviewItem {
   const kp = getKnowledgePoint(db, knowledgePointId);
-  return createReviewItem(db, userId, knowledgePointId, kp?.course_id ?? null);
+  if (!kp) throw new ApiError(404, `knowledge point ${knowledgePointId} not found`);
+  return createReviewItem(db, userId, knowledgePointId, kp.course_id);
 }
 
 export function toView(db: Database, item: ReviewItem): ReviewItemView {
@@ -159,7 +161,7 @@ export function setMasteryDimension(
   value: number
 ): ReviewItemView {
   if (!MASTERY_KEYS.includes(dimension as keyof MasteryDimensions)) {
-    throw new Error(`invalid mastery dimension: ${dimension}`);
+    throw new ApiError(400, `invalid mastery dimension: ${dimension}`);
   }
   const item = ensureReviewItem(db, userId, knowledgePointId);
   const mastery = parseJson<Record<string, number>>(item.mastery_json, { ...defaultMastery() });

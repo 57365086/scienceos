@@ -148,13 +148,15 @@ export function listCrossDisciplinaryEdges(db: Database): GraphEdge[] {
 export function getPrerequisiteClosure(db: Database, courseId: string): { id: string; depth: number }[] {
   return rows<{ id: string; depth: number }>(
     db,
-    `WITH RECURSIVE c(id, depth) AS (
-       SELECT source_id, 1 FROM graph_edges
+    `WITH RECURSIVE c(id, depth, path) AS (
+       SELECT source_id, 1, ',' || source_id || ','
+         FROM graph_edges
          WHERE relation_type = 'PREREQUISITE_OF' AND target_type = 'course' AND target_id = ?
        UNION ALL
-       SELECT e.source_id, c.depth + 1
+       SELECT e.source_id, c.depth + 1, c.path || e.source_id || ','
          FROM graph_edges e JOIN c ON e.target_id = c.id
          WHERE e.relation_type = 'PREREQUISITE_OF' AND e.target_type = 'course'
+           AND c.depth < 64 AND instr(c.path, ',' || e.source_id || ',') = 0
      )
      SELECT id, MIN(depth) AS depth FROM c GROUP BY id`,
     courseId
@@ -165,13 +167,15 @@ export function getPrerequisiteClosure(db: Database, courseId: string): { id: st
 export function getDependentClosure(db: Database, courseId: string): { id: string; depth: number }[] {
   return rows<{ id: string; depth: number }>(
     db,
-    `WITH RECURSIVE c(id, depth) AS (
-       SELECT target_id, 1 FROM graph_edges
+    `WITH RECURSIVE c(id, depth, path) AS (
+       SELECT target_id, 1, ',' || target_id || ','
+         FROM graph_edges
          WHERE relation_type = 'PREREQUISITE_OF' AND source_type = 'course' AND source_id = ?
        UNION ALL
-       SELECT e.target_id, c.depth + 1
+       SELECT e.target_id, c.depth + 1, c.path || e.target_id || ','
          FROM graph_edges e JOIN c ON e.source_id = c.id
          WHERE e.relation_type = 'PREREQUISITE_OF' AND e.source_type = 'course'
+           AND c.depth < 64 AND instr(c.path, ',' || e.target_id || ',') = 0
      )
      SELECT id, MIN(depth) AS depth FROM c GROUP BY id`,
     courseId

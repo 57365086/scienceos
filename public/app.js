@@ -1110,7 +1110,8 @@ function renderFocusControls(t) {
   if (!box) return;
   const btns = [];
   if (t.status === 'NOT_STARTED' || t.status === 'PAUSED' || t.status === 'INTERRUPTED') {
-    btns.push(`<button class="btn primary" data-action="start" data-id="${t.id}">${t.status === 'NOT_STARTED' ? '开始' : '继续'}</button>`);
+    const act = t.status === 'NOT_STARTED' ? 'start' : 'resume';
+    btns.push(`<button class="btn primary" data-action="${act}" data-id="${t.id}">${t.status === 'NOT_STARTED' ? '开始' : '继续'}</button>`);
   }
   if (t.status === 'IN_PROGRESS') {
     btns.push(`<button class="btn" data-action="pause" data-id="${t.id}">暂停</button>`);

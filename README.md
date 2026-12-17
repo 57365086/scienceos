@@ -11,10 +11,10 @@ Master Prompt 指定的目标栈为 **Kotlin Multiplatform + Compose Multiplatfo
 
 | 需求工具 | 状态 |
 |---------|------|
-| JDK / JVM | ❌ 未安装 |
-| Gradle | ❌ 未安装 |
-| Kotlin | ❌ 未安装 |
-| Android SDK | ❌ 未安装 |
+| JDK / JVM | ✅ 可用（便携安装于 `~/.scienceos/tools`，用于原生客户端构建） |
+| Gradle | ✅ 可用（便携安装于 `~/.scienceos/tools`） |
+| Kotlin | ✅ 可用（随 Gradle 原生构建） |
+| Android SDK | ✅ 可用（便携安装于 `~/.scienceos/tools`，用于 Android APK 构建） |
 | PostgreSQL | ❌ 未安装 |
 | Docker | ❌ 未安装 |
 | Node.js v26 / npm | ✅ 可用 |
@@ -67,7 +67,7 @@ public/                    # 前端 SPA（index.html / styles.css / app.js）
 - **Phase 6 自动课程导入**：导入任务状态机（PENDING→FETCHING_METADATA→…→AWAITING_REVIEW/COMPLETED/FAILED），
   阶段日志、重试、断点恢复（重启自动重跑未完成任务）、幂等去重；内容分析（标题/简介/分P/用户材料）做
   **确定性术语匹配**（最长优先 + 跨度去重，无 AI 幻觉），匹配置信度 HIGH/MEDIUM/LOW，先修关联建议；
-  生成学习路径，匹配项可**人工采纳/驳回**。无字幕/讲义时整体标记低置信度；教材/练习匹配如实标注「待 Phase 7/8」。
+  生成学习路径，匹配项可**人工采纳/驳回**。无字幕/讲义时整体标记低置信度；练习/题库匹配尚未实现，教材清单已建立（`/api/textbooks`），但自动教材匹配尚未接入导入任务（如实标注）。
   API：`/api/imports/:id/analyze`、`/api/imports/:id/jobs`、`/api/import-jobs/:id`(+retry)、
   `/api/knowledge-matches/:id`(PATCH)、`/api/analyze-text`。
 - **Phase 7 AI 科学导师**：统一 AI Gateway（OpenAI 兼容 Provider，密钥从服务端环境变量读取、不落客户端，
@@ -86,7 +86,8 @@ public/                    # 前端 SPA（index.html / styles.css / app.js）
 - **Phase 10 科研工作台**：研究项目（研究问题/假设/方法/结果/结论结构化 + 进度/状态）、文献管理（BibTeX 生成、
   阅读状态、标签）、研究记录（笔记/实验/知识卡片/数据集/问题，含 LaTeX 公式）、项目关联多学科与知识点；
   不擅自抓取/保存论文全文（仅存用户录入的元数据）。API：`/api/research/{projects,papers,records}`。
-- **Phase 11 质量与发布**：用户数据全量导出 `/api/export`（PART 21）、16 个端到端测试（含数据安全级联删除、
+- **教材库**：`/api/textbooks` 与课程详情中的教材关联，仅收录合法开放/免费教材清单（不涉及盗版）。
+- **Phase 11 质量与发布**：用户数据全量导出 `/api/export`（PART 21）、端到端测试（含数据安全级联删除、
   错误恢复任务重跑、学习路径性能）、PART 23 验收清单见 [ACCEPTANCE.md](./ACCEPTANCE.md)。
 - REST API：`/api/health`、`/api/subjects`、`/api/dashboard`、`/api/courses`（增/查/PATCH/章节/知识点）、
   `/api/knowledge-points`（查/PATCH）、`/api/curriculum`、`/api/search`、`/api/graph/*`、`/api/providers`、
@@ -121,21 +122,20 @@ npm run seed         # 写入演示课程（可选）
 
 ## 当前限制（如实列出）
 
-- 尚未实现：教材库、题库/考试、云同步、PDF 标注、多用户/鉴权（Phase 11 质量与发布阶段收尾）。
-- 课程树仅含「课程名 + 层级 + 先修」；章节/知识点具体内容未灌入（未编造）。
-- 自动分析仅基于标题/简介/分P/用户文字（无字幕/讲义），整体低置信度；教材/练习匹配因库未建立而为空（未编造）。
+- 尚未实现：题库/考试、云同步、PDF 标注、多用户/鉴权（Phase 11 质量与发布阶段收尾）。
+- 课程树仅含「课程名 + 层级 + 先修」；除服务启动时为微积分等已内置课程灌入少量章节/知识点外，多数课程具体内容未灌入（未编造）。
+- 自动分析仅基于标题/简介/分P/用户文字（无字幕/讲义），整体低置信度；教材清单已建立但自动教材匹配未接入导入任务，题库未建立，相关匹配为空（未编造）。
 - AI 导师：默认**未配置大模型**（无 API Key），回退为知识库检索回答；配置 `SCIENCEOS_AI_API_KEY`（或 `OPENAI_API_KEY`）
   后可启用 OpenAI 兼容模型（`SCIENCEOS_AI_BASE_URL`/`SCIENCEOS_AI_MODEL`/`SCIENCEOS_AI_BUDGET_TOKENS`）。
 - 复习算法为 **FSRS-lite**（指数遗忘曲线 + 分级稳定性），非完整 FSRS v5 优化器。
 - 通知为**应用内**通知（无 Android WorkManager/桌面系统通知）；不承诺 OS 休眠期间严格准点送达。
 - 科研工作台不抓取/保存论文全文，仅管理用户录入的元数据；PDF 标注未实现（无 PDF 解析依赖）。
 - B 站接入仅覆盖公开视频元数据与官方嵌入播放器；登录/会员/嵌入权限由 B 站平台自身强制，不绕过。
-- Android / Desktop 原生端未实现（无 JVM/Android SDK；本 MVP 为桌面浏览器可运行的等价功能）。
+- 原生客户端位于 `native/`：Desktop(JVM) 目标已验证构建/运行；Android 目标可构建 APK，但未在真机/模拟器上运行验证。
 - LaTeX 通过 KaTeX CDN 渲染；离线时退化为原文显示。
 - 单用户（默认用户 `learner`）。
 
 ## 下一阶段计划
 
-Phase 1–11 已完成（可运行 MVP + 11 次版本化迁移 + 16 个端到端测试）。后续可选方向：
-教材库（PART 7）、题库/考试（PART 8）、云同步与多用户/鉴权（PART 19/21）、Android/Desktop 原生端（KMP/Compose）、
-严格/受控专注（需 OS 权限）、PDF 标注。
+Phase 1–11 已完成（可运行 MVP + 10 次版本化迁移 + 端到端测试）。后续可选方向：
+教材自动匹配、题库/考试（PART 8）、云同步与多用户/鉴权（PART 19/21）、严格/受控专注（需 OS 权限）、PDF 标注。

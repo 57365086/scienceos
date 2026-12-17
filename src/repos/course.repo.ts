@@ -202,6 +202,10 @@ export function getCourseDetail(db: Database, id: string): CourseDetail | undefi
   return { ...course, subject, chapters, knowledge_points, prerequisites, textbooks: getTextbooksForCourse(db, course.title) };
 }
 
+export function getChapter(db: Database, id: string): Chapter | undefined {
+  return row<Chapter>(db, `SELECT * FROM chapters WHERE id = ?`, id);
+}
+
 export function addChapter(db: Database, courseId: string, input: CreateChapterInput): Chapter {
   const now = nowIso();
   const position =

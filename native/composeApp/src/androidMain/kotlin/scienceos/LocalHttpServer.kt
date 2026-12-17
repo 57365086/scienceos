@@ -246,6 +246,8 @@ class LocalHttpServer(
     private fun jsonArr(a: JsonArray): Triple<Int, String, ByteArray> = Triple(200, "application/json", a.toString().toByteArray())
     private fun ok(body: String) = Triple(200, "application/json", body.toByteArray())
     private fun notFound() = Triple(404, "application/json", "{\"error\":\"not found\"}".toByteArray())
+    private fun badRequest(message: String) = Triple(400, "application/json", "{\"error\":\"${message.replace("\"", "'")}\"}".toByteArray())
+    private fun conflict(message: String) = Triple(409, "application/json", "{\"error\":\"${message.replace("\"", "'")}\"}".toByteArray())
 
     private fun courseJson(id: String, subjectId: String?, title: String, desc: String?, level: String?, category: String?, difficulty: Int? = null): JsonObject = buildJsonObject {
         val now = isoNow()
@@ -383,7 +385,25 @@ class LocalHttpServer(
 
     private fun dashboard(): Triple<Int, String, ByteArray> {
         val courseCount = db.countCourses()
-        val kpCount = review.listKnowledgePoints().size
+        val kpCount = db.readableDatabase.rawQuery(
+            "SELECT (SELECT COUNT(*) FROM course_kps) + (SELECT COUNT(*) FROM knowledge_points)",
+            null
+        ).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
+        val startOfDay = java.util.Calendar.getInstance().apply {
+            set(java.util.Calendar.HOUR_OF_DAY, 0)
+            set(java.util.Calendar.MINUTE, 0)
+            set(java.util.Calendar.SECOND, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        val totals = db.readableDatabase.rawQuery(
+            "SELECT COALESCE(SUM(actual_duration_seconds), 0), COUNT(*) FROM focus_tasks WHERE status='COMPLETED'",
+            null
+        ).use { c -> if (c.moveToFirst()) c.getLong(0) to c.getInt(1) else 0L to 0 }
+        val today = db.readableDatabase.rawQuery(
+            "SELECT COALESCE(SUM(actual_duration_seconds), 0), COUNT(*) FROM focus_tasks WHERE status='COMPLETED' AND completed_at >= ?",
+            arrayOf(startOfDay.toString())
+        ).use { c -> if (c.moveToFirst()) c.getLong(0) to c.getInt(1) else 0L to 0 }
+        val active = focus.activeTask()
         val progress = db.readableDatabase.rawQuery(
             "SELECT c.id, c.title, " +
                 "(SELECT COUNT(*) FROM chapters ch WHERE ch.course_id = c.id) AS chs, " +
@@ -402,10 +422,11 @@ class LocalHttpServer(
             put("user", buildJsonObject {
                 put("id", "user-default"); put("username", "learner"); put("display_name", "ScienceOS Learner")
             })
-            put("today", buildJsonObject { put("focused_seconds", 0); put("completed_tasks", 0); put("xp_earned", 0) })
-            put("streak_days", 0); put("total_focused_seconds", 0); put("total_completed_tasks", 0)
+            put("today", buildJsonObject { put("focused_seconds", today.first); put("completed_tasks", today.second); put("xp_earned", 0) })
+            put("streak_days", 0); put("total_focused_seconds", totals.first); put("total_completed_tasks", totals.second)
             put("course_count", courseCount); put("knowledge_point_count", kpCount)
-            put("active_task", JsonNull); put("current_course", JsonNull)
+            if (active != null) put("active_task", focusJson(active)) else put("active_task", JsonNull)
+            put("current_course", JsonNull)
             put("recent_events", buildJsonArray { })
             put("course_progress", arr(progress))
         }
@@ -618,8 +639,10 @@ class LocalHttpServer(
         put("task_type", "READING")
         put("planned_duration_seconds", t.plannedDurationSeconds); put("actual_duration_seconds", t.actualDurationSeconds)
         put("accumulated_seconds", t.accumulatedSeconds); put("interrupt_count", t.interruptCount)
+        put("elapsed_seconds", t.accumulatedSeconds + elapsed)
         put("remaining_seconds", remaining)
-        put("started_at", JsonNull); put("last_resumed_at", JsonNull)
+        put("started_at", t.startedAt?.let { JsonPrimitive(it) } ?: JsonNull)
+        put("last_resumed_at", t.lastResumedAt?.let { JsonPrimitive(it) } ?: JsonNull)
     }
 
     private fun focusList(): Triple<Int, String, ByteArray> {
@@ -629,23 +652,29 @@ class LocalHttpServer(
 
     private fun focusCreate(body: String): Triple<Int, String, ByteArray> {
         val title = extractJson(body, "title") ?: "专注"
-        val minutes = extractJson(body, "planned_minutes")?.toIntOrNull()
-            ?: extractJson(body, "planned_duration_seconds")?.toIntOrNull()?.div(60) ?: 25
-        val t = focus.createTask(title, minutes)
+        val seconds = extractJson(body, "planned_duration_seconds")?.toIntOrNull()
+        val t = if (seconds != null) {
+            focus.createTaskSeconds(title, seconds)
+        } else {
+            val minutes = extractJson(body, "planned_minutes")?.toIntOrNull() ?: 25
+            focus.createTask(title, minutes)
+        }
         return json(focusJson(t))
     }
 
     private fun focusAction(id: String, action: String): Triple<Int, String, ByteArray> {
-        when (action) {
+        val changed = when (action) {
             "start" -> focus.start(id)
             "pause" -> focus.pause(id)
             "resume" -> focus.resume(id)
             "complete" -> focus.complete(id)
             "interrupt" -> focus.interrupt(id)
             "abandon" -> focus.abandon(id)
+            else -> return badRequest("unknown focus action: $action")
         }
-        val t = focus.activeTask() ?: focus.getTask(id)
-        return ok(if (t == null) "null" else focusJson(t).toString())
+        val t = focus.getTask(id) ?: return notFound()
+        if (!changed) return conflict("cannot $action a ${t.status} task")
+        return ok(focusJson(t).toString())
     }
 
     private fun researchList(): Triple<Int, String, ByteArray> {
@@ -867,14 +896,23 @@ class LocalHttpServer(
         })
     }
 
+    private fun knowledgePointExists(id: String): Boolean = db.readableDatabase.rawQuery(
+        "SELECT 1 FROM course_kps WHERE id = ? UNION ALL SELECT 1 FROM knowledge_points WHERE id = ? LIMIT 1",
+        arrayOf(id, id)
+    ).use { it.moveToFirst() }
+
     private fun addReview(body: String): Triple<Int, String, ByteArray> {
-        val kpId = extractJson(body, "knowledge_point_id") ?: return notFound()
+        val kpId = extractJson(body, "knowledge_point_id") ?: return badRequest("knowledge_point_id is required")
+        if (!knowledgePointExists(kpId)) return notFound()
         review.addReview(kpId)
         return json(buildJsonObject { put("ok", true) })
     }
 
     private fun rateReview(kpId: String, body: String): Triple<Int, String, ByteArray> {
         val rating = extractJson(body, "rating")?.toIntOrNull() ?: 3
+        if (rating !in 1..4) return badRequest("rating must be 1..4")
+        if (!knowledgePointExists(kpId)) return notFound()
+        review.addReview(kpId)
         review.review(kpId, rating)
         return json(buildJsonObject { put("ok", true) })
     }
@@ -938,6 +976,10 @@ class LocalHttpServer(
     }
 
     private fun planComplete(id: String): Triple<Int, String, ByteArray> {
+        val status = db.readableDatabase.rawQuery(
+            "SELECT status FROM plan_tasks WHERE id = ?", arrayOf(id)
+        ).use { c -> if (c.moveToFirst()) c.getString(0) else null } ?: return notFound()
+        if (status != "PENDING") return conflict("task is already $status")
         db.writableDatabase.execSQL("UPDATE plan_tasks SET status = 'DONE' WHERE id = ?", arrayOf<Any?>(id))
         return planToday()
     }
@@ -958,21 +1000,28 @@ class LocalHttpServer(
 
     private fun generateNotifications(): Triple<Int, String, ByteArray> {
         val goal = getSetting("daily_goal_minutes")?.toIntOrNull() ?: 30
+        val focusedMin = (db.todayCompletedSeconds() / 60).toInt()
+        val today = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
         val exists = db.readableDatabase.rawQuery(
-            "SELECT id FROM notifications WHERE type = 'daily' AND status = 'UNREAD' LIMIT 1", null
+            "SELECT id FROM notifications WHERE type = 'daily' " +
+                "AND date(created_at / 1000, 'unixepoch', 'localtime') = ? LIMIT 1",
+            arrayOf(today)
         ).use { it.moveToFirst() }
-        if (!exists) {
+        if (!exists && focusedMin < goal) {
             val id = UUID.randomUUID().toString()
             db.writableDatabase.execSQL(
-                "INSERT INTO notifications (id, type, title, body, action_type, status) VALUES (?,?,?,?,?,?)",
-                arrayOf<Any?>(id, "daily", "每日学习提醒", "今日已专注 0 分钟，目标 $goal 分钟。", "START_NOW", "UNREAD")
+                "INSERT INTO notifications (id, type, title, body, action_type, status, created_at) VALUES (?,?,?,?,?,?,?)",
+                arrayOf<Any?>(id, "daily", "每日学习提醒", "今日已专注 $focusedMin 分钟，目标 $goal 分钟。", "START_NOW", "UNREAD", System.currentTimeMillis())
             )
         }
-        return jsonArr(buildJsonArray { })
+        return notificationsList()
     }
 
     private fun updateNotification(id: String, body: String): Triple<Int, String, ByteArray> {
         val status = extractJson(body, "status") ?: "READ"
+        if (status != "READ" && status != "UNREAD") return badRequest("status must be READ or UNREAD")
+        val exists = db.readableDatabase.rawQuery("SELECT id FROM notifications WHERE id = ?", arrayOf(id)).use { it.moveToFirst() }
+        if (!exists) return notFound()
         db.writableDatabase.execSQL("UPDATE notifications SET status = ? WHERE id = ?", arrayOf<Any?>(status, id))
         return json(buildJsonObject { put("id", id); put("status", status) })
     }

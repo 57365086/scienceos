@@ -21,6 +21,11 @@ import { tutor } from '../services/tutor.service.js';
 import { listAiCalls } from '../repos/ai.repo.js';
 import { addKnowledgePoint, createCourse, listCoursesWithFilters } from '../repos/course.repo.js';
 import { ensureReviewItem, listDue, review } from '../services/review.service.js';
+import { createTask, startTask, pauseTask, resumeTask, completeTask } from '../services/focus.service.js';
+import { getFocusTask, updateFocusTaskState } from '../repos/focus.repo.js';
+import { listActiveDays, todayStats } from '../repos/learning.repo.js';
+import { updateNotificationPreferences } from '../repos/gamification.repo.js';
+import { localDateKey } from '../lib/util.js';
 import { generatePlan } from '../services/planner.service.js';
 import { DEFAULT_USER_ID } from '../repos/user.repo.js';
 import { getOverview, recordActivity, seedAchievements } from '../services/gamification.service.js';
@@ -31,7 +36,7 @@ import { generateBibtex, getProjectDetail } from '../services/research.service.j
 import { exportUserData } from '../services/export.service.js';
 import { resumePendingJobs } from '../services/import-job.service.js';
 import { getLearningPath } from '../services/graph.service.js';
-import { row } from '../db/database.js';
+import { row, run } from '../db/database.js';
 
 interface ApiResult {
   status: number;
@@ -60,6 +65,7 @@ async function startServer(dbPath: string) {
   const base = `http://127.0.0.1:${port}`;
   return {
     base,
+    db,
     close: async () => {
       await new Promise<void>((resolve, reject) => server.close((e) => (e ? reject(e) : resolve())));
       db.close();
@@ -462,6 +468,7 @@ test('gamification: XP dedupe, streak, achievements, notification preferences', 
   const ov = getOverview(db, DEFAULT_USER_ID);
   assert.equal(ov.stats.xp_total, 10);
   assert.equal(ov.stats.streak_current, 1);
+  assert.equal(Object.values(ov.heatmap).reduce((s, v) => s + v, 0), 10, 'duplicate does not inflate heatmap');
   assert.ok(ov.achievements.unlocked.some((a) => a.code === 'FIRST_STEP'));
 
   const c = createCourse(db, { title: '力学', kind: 'USER' });
@@ -625,5 +632,197 @@ test('restart recovery: paused task survives DB reopen and can resume/complete',
   } finally {
     await srv.close();
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('focus: paused task cannot be restarted and completion persists accumulated time', () => {
+  const db = openDatabase(':memory:');
+  ensureDefaultUser(db);
+  ensureSubjects(db);
+
+  const task = createTask(db, { user_id: DEFAULT_USER_ID, title: '累计时长测试', planned_duration_seconds: 1500 });
+  startTask(db, task.id);
+  updateFocusTaskState(db, task.id, { last_resumed_at: new Date(Date.now() - 90_000).toISOString() });
+
+  const paused = pauseTask(db, task.id);
+  assert.ok(paused.accumulated_seconds >= 90, 'pause persists elapsed time');
+  assert.throws(() => startTask(db, task.id), /Cannot start a PAUSED task/, 'restart rejected');
+
+  const resumed = resumeTask(db, task.id);
+  assert.equal(resumed.accumulated_seconds, paused.accumulated_seconds, 'resume preserves elapsed time');
+  updateFocusTaskState(db, task.id, { last_resumed_at: new Date(Date.now() - 30_000).toISOString() });
+
+  const done = completeTask(db, task.id);
+  assert.ok(done.accumulated_seconds >= 120, 'completion includes all focused time');
+  assert.equal(done.remaining_seconds, Math.max(0, done.planned_duration_seconds - done.accumulated_seconds));
+
+  const stored = getFocusTask(db, task.id)!;
+  assert.equal(stored.accumulated_seconds, stored.actual_duration_seconds, 'stored accumulated/actual agree');
+  db.close();
+});
+
+test('planner: task completion is idempotent and review tasks award XP', async () => {
+  const srv = await startServer(':memory:');
+  try {
+    let r = await req(srv.base, 'POST', '/api/courses', { title: '复习计划测试' });
+    const course = r.json;
+    r = await req(srv.base, 'POST', `/api/courses/${course.id}/knowledge-points`, { name: '极限' });
+    const kp = r.json;
+
+    r = await req(srv.base, 'POST', '/api/reviews', { knowledge_point_id: kp.id });
+    assert.equal(r.status, 201);
+    assert.equal(r.json.knowledge_point_name, '极限', 'review returns a view');
+
+    r = await req(srv.base, 'POST', '/api/planner/generate', { available_minutes: 10 });
+    const task = r.json.tasks.find((t: any) => t.ref_type === 'knowledge_point');
+    assert.ok(task, 'review task scheduled');
+
+    r = await req(srv.base, 'POST', `/api/planner/tasks/${task.id}/complete`);
+    assert.equal(r.status, 200);
+    assert.equal(r.json.status, 'DONE');
+    r = await req(srv.base, 'POST', `/api/planner/tasks/${task.id}/complete`);
+    assert.equal(r.status, 409, 'double completion rejected');
+
+    const events = row<{ n: number }>(srv.db, `SELECT COUNT(*) AS n FROM learning_events WHERE event_type='PLAN_TASK_COMPLETED'`);
+    assert.equal(events?.n, 1, 'learning event recorded once');
+    const xp = row<{ n: number }>(srv.db, `SELECT COUNT(*) AS n FROM xp_transactions WHERE reason='完成计划任务'`);
+    assert.equal(xp?.n, 1, 'plan XP awarded once');
+  } finally {
+    await srv.close();
+  }
+});
+
+test('review/mastery: invalid knowledge points and dimensions return 4xx', async () => {
+  const srv = await startServer(':memory:');
+  try {
+    let r = await req(srv.base, 'POST', '/api/reviews', {});
+    assert.equal(r.status, 400);
+    r = await req(srv.base, 'POST', '/api/reviews', { knowledge_point_id: 'missing-kp' });
+    assert.equal(r.status, 404, 'unknown knowledge point rejected');
+    r = await req(srv.base, 'PATCH', '/api/mastery/missing-kp', { dimension: 'bogus', value: 0.5 });
+    assert.equal(r.status, 400, 'invalid dimension rejected');
+    r = await req(srv.base, 'PATCH', '/api/mastery/missing-kp', { dimension: 'recall', value: 0.5 });
+    assert.equal(r.status, 404, 'unknown knowledge point rejected for mastery');
+  } finally {
+    await srv.close();
+  }
+});
+
+test('courses: invalid enums, empty titles, and foreign chapters are rejected', async () => {
+  const srv = await startServer(':memory:');
+  try {
+    let r = await req(srv.base, 'POST', '/api/courses', { title: '课程 A' });
+    const a = r.json;
+    r = await req(srv.base, 'POST', '/api/courses', { title: '课程 B' });
+    const b = r.json;
+    r = await req(srv.base, 'POST', `/api/courses/${b.id}/chapters`, { title: 'B 章节' });
+    const chapter = r.json;
+
+    r = await req(srv.base, 'PATCH', `/api/courses/${a.id}`, { title: '   ' });
+    assert.equal(r.status, 400, 'empty title rejected');
+    r = await req(srv.base, 'PATCH', `/api/courses/${a.id}`, { status: 'BOGUS' });
+    assert.equal(r.status, 400, 'invalid course status rejected');
+    r = await req(srv.base, 'PATCH', `/api/courses/${a.id}`, { review_status: 'BOGUS' });
+    assert.equal(r.status, 400, 'invalid review status rejected');
+    r = await req(srv.base, 'POST', `/api/courses/${a.id}/knowledge-points`, {
+      name: '跨课程章节', chapter_id: chapter.id,
+    });
+    assert.equal(r.status, 400, 'chapter must belong to the course');
+  } finally {
+    await srv.close();
+  }
+});
+
+test('gamification: REVIEW_10 uses the actual review XP reason', () => {
+  const db = openDatabase(':memory:');
+  ensureDefaultUser(db);
+  ensureSubjects(db);
+  seedAchievements(db);
+
+  for (let i = 0; i < 10; i += 1) {
+    recordActivity(db, DEFAULT_USER_ID, {
+      xp: 1, reason: '完成复习', sourceType: 'review', sourceId: `kp:${i}`,
+    });
+  }
+  const ov = getOverview(db, DEFAULT_USER_ID);
+  assert.ok(ov.achievements.unlocked.some((a) => a.code === 'REVIEW_10'), 'REVIEW_10 unlocked');
+  db.close();
+});
+
+test('local-day stats and notification dedupe use local dates', () => {
+  const db = openDatabase(':memory:');
+  ensureDefaultUser(db);
+  ensureSubjects(db);
+
+  const offsetMinutes = -new Date().getTimezoneOffset();
+  const localMoment = new Date();
+  localMoment.setHours(offsetMinutes > 0 ? 0 : 23, 30, 0, 0);
+  const today = localDateKey();
+  run(
+    db,
+    `INSERT INTO learning_events (id, user_id, event_type, duration_seconds, xp, created_at)
+     VALUES (?,?,?,?,?,?)`,
+    'event-local-day', DEFAULT_USER_ID, 'FOCUS_COMPLETED', 120, 3, localMoment.toISOString()
+  );
+
+  const stats = todayStats(db, DEFAULT_USER_ID, today);
+  assert.equal(stats.focused_seconds, 120, 'today stats include local-day event');
+  assert.equal(stats.completed_tasks, 1);
+  assert.ok(listActiveDays(db, DEFAULT_USER_ID).includes(today), 'active day is local date');
+
+  updateNotificationPreferences(db, DEFAULT_USER_ID, {
+    review_reminder: 0, streak_reminder: 0, achievement_reminder: 0,
+  });
+  const first = generateDueNotifications(db, DEFAULT_USER_ID);
+  const daily = first.find((n) => n.type === 'daily');
+  assert.ok(daily, 'daily reminder generated');
+  run(db, `UPDATE notifications SET created_at = ? WHERE id = ?`, localMoment.toISOString(), daily!.id);
+  const second = generateDueNotifications(db, DEFAULT_USER_ID);
+  assert.equal(second.length, 0, 'same local-day notification not duplicated');
+  db.close();
+});
+
+test('graph: edges validate nodes, reject self-loops/cycles, and keep paths finite', async () => {
+  const srv = await startServer(':memory:');
+  try {
+    const a = (await req(srv.base, 'POST', '/api/courses', { title: '图论先修 A' })).json;
+    const b = (await req(srv.base, 'POST', '/api/courses', { title: '图论先修 B' })).json;
+    const c = (await req(srv.base, 'POST', '/api/courses', { title: '图论先修 C' })).json;
+
+    let r = await req(srv.base, 'POST', '/api/graph/edges', {
+      source_type: 'course', source_id: a.id, target_type: 'course', target_id: 'missing', relation_type: 'PREREQUISITE_OF',
+    });
+    assert.equal(r.status, 400, 'missing target rejected');
+
+    r = await req(srv.base, 'POST', '/api/graph/edges', {
+      source_type: 'course', source_id: a.id, target_type: 'course', target_id: a.id, relation_type: 'RELATED_TO',
+    });
+    assert.equal(r.status, 400, 'self-loop rejected');
+
+    r = await req(srv.base, 'POST', '/api/graph/edges', {
+      source_type: 'course', source_id: a.id, target_type: 'course', target_id: b.id, relation_type: 'PREREQUISITE_OF',
+    });
+    assert.equal(r.status, 201);
+    r = await req(srv.base, 'POST', '/api/graph/edges', {
+      source_type: 'course', source_id: b.id, target_type: 'course', target_id: c.id, relation_type: 'PREREQUISITE_OF',
+    });
+    assert.equal(r.status, 201);
+
+    r = await req(srv.base, 'POST', '/api/graph/edges', {
+      source_type: 'course', source_id: c.id, target_type: 'course', target_id: a.id, relation_type: 'PREREQUISITE_OF',
+    });
+    assert.equal(r.status, 400, 'transitive prerequisite cycle rejected');
+
+    r = await req(srv.base, 'POST', '/api/graph/edges', {
+      source_type: 'course', source_id: a.id, target_type: 'course', target_id: b.id, relation_type: 'PREREQUISITE_OF',
+    });
+    assert.equal(r.status, 200);
+    assert.equal(r.json.duplicated, true, 'duplicate edge is idempotent');
+
+    r = await req(srv.base, 'GET', `/api/graph/path/${c.id}`);
+    assert.equal(r.status, 200);
+    assert.deepEqual(r.json.map((s: any) => s.course.id), [a.id, b.id, c.id], 'learning path ordered foundations first');
+  } finally {
+    await srv.close();
   }
 });

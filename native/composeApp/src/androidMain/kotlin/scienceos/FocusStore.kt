@@ -6,8 +6,11 @@ import java.util.UUID
 /** 番茄任务状态机（自包含，镜像后端 focus 服务的核心逻辑）。 */
 class FocusStore(private val db: LocalDb) {
 
-    fun createTask(title: String, minutes: Int): FocusTask {
-        val planned = (minutes.coerceAtLeast(1)) * 60
+    fun createTask(title: String, minutes: Int): FocusTask =
+        createTaskSeconds(title, minutes.coerceAtLeast(1) * 60)
+
+    fun createTaskSeconds(title: String, plannedSeconds: Int): FocusTask {
+        val planned = plannedSeconds.coerceAtLeast(1)
         val id = UUID.randomUUID().toString()
         db.writableDatabase.execSQL(
             "INSERT INTO focus_tasks (id, title, planned_duration_seconds, status) VALUES (?,?,?,?)",
@@ -34,63 +37,75 @@ class FocusStore(private val db: LocalDb) {
         out
     }
 
-    fun start(id: String) {
+    fun start(id: String): Boolean {
         val now = System.currentTimeMillis()
-        val t = getTask(id) ?: return
-        val started = t.startedAt ?: now
+        val t = getTask(id) ?: return false
+        if (t.status != "NOT_STARTED") return false
         db.writableDatabase.execSQL(
             "UPDATE focus_tasks SET status='IN_PROGRESS', started_at=?, last_resumed_at=?, accumulated_seconds=0 WHERE id=?",
-            arrayOf<Any?>(started, now, id)
+            arrayOf<Any?>(now, now, id)
         )
+        return true
     }
 
-    fun pause(id: String) {
+    fun pause(id: String): Boolean {
         val now = System.currentTimeMillis()
-        val t = getTask(id) ?: return
+        val t = getTask(id) ?: return false
+        if (t.status != "IN_PROGRESS") return false
         val acc = accumulate(t, now)
         db.writableDatabase.execSQL(
             "UPDATE focus_tasks SET status='PAUSED', accumulated_seconds=?, last_resumed_at=NULL WHERE id=?",
             arrayOf<Any?>(acc, id)
         )
+        return true
     }
 
-    fun resume(id: String) {
+    fun resume(id: String): Boolean {
+        val t = getTask(id) ?: return false
+        if (t.status != "PAUSED" && t.status != "INTERRUPTED") return false
         db.writableDatabase.execSQL(
             "UPDATE focus_tasks SET status='IN_PROGRESS', last_resumed_at=? WHERE id=?",
             arrayOf<Any?>(System.currentTimeMillis(), id)
         )
+        return true
     }
 
-    fun complete(id: String) {
+    fun complete(id: String): Boolean {
         val now = System.currentTimeMillis()
-        val t = getTask(id) ?: return
+        val t = getTask(id) ?: return false
+        if (t.status != "IN_PROGRESS" && t.status != "PAUSED" && t.status != "INTERRUPTED") return false
         val acc = accumulate(t, now)
         db.writableDatabase.execSQL(
             "UPDATE focus_tasks SET status='COMPLETED', actual_duration_seconds=?, accumulated_seconds=?, completed_at=?, last_resumed_at=NULL WHERE id=?",
             arrayOf<Any?>(acc, acc, now, id)
         )
+        return true
     }
 
     /** 中断（可继续）：累计已专注时长并计入中断次数，状态置为 INTERRUPTED。 */
-    fun interrupt(id: String) {
+    fun interrupt(id: String): Boolean {
         val now = System.currentTimeMillis()
-        val t = getTask(id) ?: return
+        val t = getTask(id) ?: return false
+        if (t.status != "IN_PROGRESS") return false
         val acc = accumulate(t, now)
         db.writableDatabase.execSQL(
             "UPDATE focus_tasks SET status='INTERRUPTED', accumulated_seconds=?, interrupt_count=interrupt_count+1, last_resumed_at=NULL WHERE id=?",
             arrayOf<Any?>(acc, id)
         )
+        return true
     }
 
-    /** 放弃（结束）：记录已有时长后彻底放弃。 */
-    fun abandon(id: String) {
+    /** 放弃（结束）：记录已有时长后彻底放弃；completed_at 保持 NULL（未完成）。 */
+    fun abandon(id: String): Boolean {
         val now = System.currentTimeMillis()
-        val t = getTask(id) ?: return
+        val t = getTask(id) ?: return false
+        if (t.status == "COMPLETED" || t.status == "ABANDONED") return false
         val acc = accumulate(t, now)
         db.writableDatabase.execSQL(
-            "UPDATE focus_tasks SET status='ABANDONED', actual_duration_seconds=?, accumulated_seconds=?, last_resumed_at=NULL, completed_at=? WHERE id=?",
-            arrayOf<Any?>(acc, acc, now, id)
+            "UPDATE focus_tasks SET status='ABANDONED', actual_duration_seconds=?, accumulated_seconds=?, last_resumed_at=NULL, completed_at=NULL WHERE id=?",
+            arrayOf<Any?>(acc, acc, id)
         )
+        return true
     }
 
     private fun accumulate(t: FocusTask, now: Long): Int {

@@ -230,10 +230,12 @@ export function getLearningPath(db: Database, targetCourseId: string): GraphPath
     if (!order.includes(id)) order.push(id);
   }
 
-  return order.map((id) => {
-    const course = resolveNode(db, 'course', id)!;
-    return { course, depth: depthOf.get(id) ?? 0 };
-  });
+  const steps: GraphPathStep[] = [];
+  for (const id of order) {
+    const course = resolveNode(db, 'course', id);
+    if (course) steps.push({ course, depth: depthOf.get(id) ?? 0 });
+  }
+  return steps;
 }
 
 export function getPrerequisiteSteps(db: Database, courseId: string): GraphPathStep[] {

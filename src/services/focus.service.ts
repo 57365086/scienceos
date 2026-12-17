@@ -49,13 +49,13 @@ export class ApiError extends Error {
 
 export function startTask(db: Database, id: string): FocusTaskView {
   const task = requireTask(db, id);
-  if (task.status === 'COMPLETED' || task.status === 'ABANDONED') {
-    throw new ApiError(409, `Cannot start a ${task.status} task`);
+  if (task.status !== 'NOT_STARTED') {
+    throw new ApiError(409, `Cannot start a ${task.status} task; use resume for paused/interrupted tasks`);
   }
   const now = nowIso();
   updateFocusTaskState(db, id, {
     status: 'IN_PROGRESS',
-    started_at: task.started_at ?? now,
+    started_at: now,
     last_resumed_at: now,
     accumulated_seconds: 0,
     paused_at: null,
@@ -118,8 +118,10 @@ export function completeTask(db: Database, id: string, notes?: string): FocusTas
   updateFocusTaskState(db, id, {
     status: 'COMPLETED',
     actual_duration_seconds: finalSeconds,
+    accumulated_seconds: finalSeconds,
     completed_at: now,
     completion_notes: notes ?? null,
+    paused_at: null,
     last_resumed_at: null,
   });
   addFocusSession(db, id, task.started_at ?? now, now, finalSeconds, 'COMPLETED');
@@ -159,7 +161,9 @@ export function abandonTask(db: Database, id: string): FocusTaskView {
   updateFocusTaskState(db, id, {
     status: 'ABANDONED',
     actual_duration_seconds: finalSeconds,
+    accumulated_seconds: finalSeconds,
     last_resumed_at: null,
+    paused_at: null,
     completed_at: null,
   });
   addFocusSession(db, id, task.started_at ?? now, now, finalSeconds, 'ABANDONED');

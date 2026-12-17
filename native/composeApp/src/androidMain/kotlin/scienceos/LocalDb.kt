@@ -3,6 +3,9 @@ package scienceos
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Locale
 import java.util.UUID
 
 /**
@@ -10,7 +13,7 @@ import java.util.UUID
  * 版本迁移采用「增量补齐」策略：升级时只创建缺失的表/列并幂等补齐种子数据，
  * 绝不再 DROP 表，从而保留用户的番茄记录、复习进度、科研项目与设置。
  */
-class LocalDb(context: Context) : SQLiteOpenHelper(context, "scienceos.db", null, 8) {
+class LocalDb(context: Context) : SQLiteOpenHelper(context, "scienceos.db", null, 9) {
 
     override fun onCreate(db: SQLiteDatabase) {
         createSchema(db)
@@ -23,6 +26,9 @@ class LocalDb(context: Context) : SQLiteOpenHelper(context, "scienceos.db", null
             addColumnIfMissing(db, "courses", "difficulty", "INTEGER")
             addColumnIfMissing(db, "research_projects", "subject_ids_json", "TEXT")
             addColumnIfMissing(db, "research_projects", "knowledge_point_ids_json", "TEXT")
+        }
+        if (oldVersion < 9) {
+            addColumnIfMissing(db, "notifications", "created_at", "INTEGER")
         }
         seed(db)
     }
@@ -90,7 +96,7 @@ class LocalDb(context: Context) : SQLiteOpenHelper(context, "scienceos.db", null
                 "estimated_minutes INTEGER, priority INTEGER, priority_reason TEXT, status TEXT, position INTEGER, plan_date TEXT)"
         )
         db.execSQL(
-            "CREATE TABLE IF NOT EXISTS notifications (id TEXT PRIMARY KEY, type TEXT, title TEXT, body TEXT, action_type TEXT, status TEXT)"
+            "CREATE TABLE IF NOT EXISTS notifications (id TEXT PRIMARY KEY, type TEXT, title TEXT, body TEXT, action_type TEXT, status TEXT, created_at INTEGER)"
         )
     }
 
@@ -158,6 +164,64 @@ class LocalDb(context: Context) : SQLiteOpenHelper(context, "scienceos.db", null
     fun countCourses(): Int = readableDatabase.rawQuery("SELECT COUNT(*) FROM courses", null).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
 
     fun countKnowledgePoints(): Int = readableDatabase.rawQuery("SELECT COUNT(*) FROM knowledge_points", null).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
+
+    /** 课程知识点 + 独立复习知识点（与 Web 端 dashboard 口径一致）。 */
+    fun countAllKnowledgePoints(): Int = readableDatabase.rawQuery(
+        "SELECT (SELECT COUNT(*) FROM course_kps) + (SELECT COUNT(*) FROM knowledge_points)",
+        null
+    ).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
+
+    /** 已完成任务的总时长（秒）与数量。 */
+    fun completedTotals(): Pair<Long, Int> = readableDatabase.rawQuery(
+        "SELECT COALESCE(SUM(actual_duration_seconds), 0), COUNT(*) FROM focus_tasks WHERE status='COMPLETED'",
+        null
+    ).use { c -> if (c.moveToFirst()) c.getLong(0) to c.getInt(1) else 0L to 0 }
+
+    /** 今天（本地时区）已完成任务的专注秒数。 */
+    fun todayCompletedSeconds(): Long {
+        val startOfDay = Calendar.getInstance().apply {
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        return readableDatabase.rawQuery(
+            "SELECT COALESCE(SUM(actual_duration_seconds), 0) FROM focus_tasks WHERE status='COMPLETED' AND completed_at >= ?",
+            arrayOf(startOfDay.toString())
+        ).use { c -> if (c.moveToFirst()) c.getLong(0) else 0L }
+    }
+
+    /** 连续学习天数：从今天（或昨天）向前数有完成记录的本地日期。 */
+    fun currentStreakDays(): Int {
+        val days = mutableSetOf<String>()
+        val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        readableDatabase.rawQuery(
+            "SELECT DISTINCT date(completed_at / 1000, 'unixepoch', 'localtime') AS d " +
+                "FROM focus_tasks WHERE status='COMPLETED' AND completed_at IS NOT NULL",
+            null
+        ).use { c ->
+            while (c.moveToNext()) {
+                val d = c.getString(0)
+                if (!d.isNullOrBlank()) days.add(d)
+            }
+        }
+        fun key(offset: Int): String {
+            val cal = Calendar.getInstance()
+            cal.add(Calendar.DAY_OF_YEAR, offset)
+            return fmt.format(cal.time)
+        }
+        var cursor = when {
+            days.contains(key(0)) -> 0
+            days.contains(key(-1)) -> -1
+            else -> return 0
+        }
+        var streak = 0
+        while (days.contains(key(cursor))) {
+            streak++
+            cursor--
+        }
+        return streak
+    }
 
     fun listCourses(): List<Course> {
         val out = mutableListOf<Course>()

@@ -119,7 +119,7 @@ fun FocusScreen(api: FocusApi) {
         Spacer(Modifier.height(8.dp))
         Button(onClick = {
             val m = minutes.toIntOrNull() ?: 25
-            scope.launch { api.createTask(title.ifBlank { "专注" }, m); task = api.activeTask() }
+            scope.launch { task = api.createTask(title.ifBlank { "专注" }, m) }
             title = ""
         }) { Text("创建任务") }
     }

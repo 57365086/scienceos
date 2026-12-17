@@ -113,6 +113,7 @@ export async function tutor(db: Database, question: string, options: TutorOption
   const started = Date.now();
 
   if (cfg.configured) {
+    provider = cfg.provider;
     const used = totalAiTokens(db);
     const total = used.prompt + used.completion;
     if (cfg.budget_tokens != null && total >= cfg.budget_tokens) {
@@ -162,7 +163,9 @@ export async function tutor(db: Database, question: string, options: TutorOption
 
   const disclaimer = llmUsed
     ? '本回答由 AI 基于 ScienceOS 知识库检索内容生成，可能包含模型推断；请以知识库与教材为准，关键结论请自行核实。'
-    : '当前未配置 AI Provider，本回答由知识库检索直接生成（未调用大模型），仅基于 ScienceOS 已收录内容，不编造论文/页码/实验结果/参考文献。';
+    : status === 'ERROR'
+      ? `AI 调用未成功（${errorMsg ?? '未知错误'}），本回答由知识库检索直接生成（未使用大模型），仅基于 ScienceOS 已收录内容，不编造论文/页码/实验结果/参考文献。`
+      : '当前未配置 AI Provider，本回答由知识库检索直接生成（未调用大模型），仅基于 ScienceOS 已收录内容，不编造论文/页码/实验结果/参考文献。';
 
   return {
     question,

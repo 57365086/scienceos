@@ -76,11 +76,11 @@ export async function processJob(db: Database, jobId: string): Promise<void> {
     const low = matchRows.filter((m) => m.confidence === 'LOW').length;
     stage('MATCHING_KNOWLEDGE', 0.55, `知识匹配完成：HIGH ${high} / MEDIUM ${medium} / LOW ${low}`);
 
-    // 5. DISCOVERING_TEXTBOOKS (library lands in Phase 7)
-    stage('DISCOVERING_TEXTBOOKS', 0.7, '教材库尚未建立（Phase 7），本次不生成教材匹配', 'WARN');
+    // 5. DISCOVERING_TEXTBOOKS (textbook library exists; auto-matching not wired yet)
+    stage('DISCOVERING_TEXTBOOKS', 0.7, '教材清单已建立（/api/textbooks），但自动教材匹配尚未实现，本次不生成教材匹配', 'WARN');
 
-    // 6. MATCHING_EXERCISES (bank lands in Phase 8)
-    stage('MATCHING_EXERCISES', 0.8, '题库尚未建立（Phase 8），本次不生成练习匹配', 'WARN');
+    // 6. MATCHING_EXERCISES (question bank is not implemented)
+    stage('MATCHING_EXERCISES', 0.8, '题库尚未建立，本次不生成练习匹配', 'WARN');
 
     // 7. GENERATING_PLAN
     let planTarget: string | null = null;

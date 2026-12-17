@@ -67,7 +67,7 @@ export function listLearningEventsByUser(db: Database, userId: string, limit = 5
 export function listActiveDays(db: Database, userId: string): string[] {
   return rows<{ day: string }>(
     db,
-    `SELECT DISTINCT substr(created_at, 1, 10) AS day
+    `SELECT DISTINCT date(created_at, 'localtime') AS day
      FROM learning_events WHERE user_id = ?
      ORDER BY day DESC`,
     userId
@@ -82,9 +82,9 @@ export function todayStats(db: Database, userId: string, todayPrefix: string): {
        COALESCE(SUM(CASE WHEN event_type = 'FOCUS_COMPLETED' THEN 1 ELSE 0 END), 0) AS tasks,
        COALESCE(SUM(xp), 0) AS xp
      FROM learning_events
-     WHERE user_id = ? AND created_at LIKE ?`,
+     WHERE user_id = ? AND date(created_at, 'localtime') = ?`,
     userId,
-    `${todayPrefix}%`
+    todayPrefix
   );
   return {
     focused_seconds: r?.focused ?? 0,

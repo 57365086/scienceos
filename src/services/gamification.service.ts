@@ -6,6 +6,7 @@ import {
   awardXpTransaction,
   countXpByReason,
   ensureAchievement,
+  getNotificationPreferences,
   getOrCreateUserStats,
   getSubjectStats,
   getUserAchievements,
@@ -13,7 +14,7 @@ import {
   unlockAchievement,
   updateUserStats,
 } from '../repos/gamification.repo.js';
-import { nowIso, parseJson } from '../lib/util.js';
+import { localDateKey, nowIso, parseJson } from '../lib/util.js';
 import type { Achievement, GamificationOverview, UserStats } from '../models/types.js';
 
 const STREAK_MILESTONES = [1, 3, 7, 14, 30, 60, 100, 180, 365];
@@ -38,14 +39,13 @@ export function xpForLevel(level: number): number {
 }
 
 function todayKey(): string {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  return localDateKey();
 }
 
 function yesterdayKey(): string {
   const d = new Date();
   d.setDate(d.getDate() - 1);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  return localDateKey(d);
 }
 
 export function seedAchievements(db: Database): void {
@@ -91,12 +91,15 @@ export function recordActivity(db: Database, userId: string, input: RecordActivi
   if (!stats.gamification_enabled) return { awarded: false };
 
   const date = input.date ?? todayKey();
-  const awarded = awardXp(db, userId, input.xp, input.reason, input.sourceType, input.sourceId, input.subjectId).awarded;
+  const xp = Math.max(0, Math.floor(input.xp));
+  const awarded = awardXp(db, userId, xp, input.reason, input.sourceType, input.sourceId, input.subjectId).awarded;
+  if (!awarded) return { awarded: false };
 
   // Streak update (once per day).
   if (stats.last_activity_date !== date) {
     let streak = stats.streak_current;
-    const frozen = stats.streak_frozen_until && stats.streak_frozen_until >= date;
+    const frozenUntil = stats.streak_frozen_until?.slice(0, 10) ?? null;
+    const frozen = !!frozenUntil && frozenUntil >= date;
     if (stats.last_activity_date === yesterdayKey() || frozen) {
       streak += 1;
     } else {
@@ -117,7 +120,7 @@ export function recordActivity(db: Database, userId: string, input: RecordActivi
 
   // Heatmap.
   const heatmap = parseJson<Record<string, number>>(stats.heatmap_json, {});
-  heatmap[date] = (heatmap[date] ?? 0) + input.xp;
+  heatmap[date] = (heatmap[date] ?? 0) + xp;
   updateUserStats(db, userId, { heatmap_json: JSON.stringify(heatmap) });
 
   // Achievements.
@@ -133,7 +136,7 @@ export function checkAndUnlock(db: Database, userId: string): Achievement[] {
   const newly: Achievement[] = [];
 
   const counts = {
-    review: countXpByReason(db, userId, '复习'),
+    review: countXpByReason(db, userId, '完成复习'),
     focus: countXpByReason(db, userId, '有效学习'),
     activity: (() => {
       const r = row<{ n: number }>(db, `SELECT COUNT(*) AS n FROM xp_transactions WHERE user_id = ?`, userId);
@@ -145,7 +148,9 @@ export function checkAndUnlock(db: Database, userId: string): Achievement[] {
     if (unlockedIds.has(a.id)) continue;
     if (evaluateCriterion(a.criterion, stats, counts)) {
       unlockAchievement(db, userId, a.id);
-      addNotification(db, userId, 'achievement', `解锁成就：${a.title}`, a.description, null, null);
+      if (getNotificationPreferences(db, userId).achievement_reminder) {
+        addNotification(db, userId, 'achievement', `解锁成就：${a.title}`, a.description, null, null);
+      }
       newly.push(a);
     }
   }
@@ -184,7 +189,9 @@ export function getOverview(db: Database, userId: string): GamificationOverview 
   });
 
   const now = new Date();
-  const weekStart = new Date(now); weekStart.setDate(now.getDate() - now.getDay());
+  const weekStart = new Date(now);
+  weekStart.setDate(now.getDate() - now.getDay());
+  weekStart.setHours(0, 0, 0, 0);
   const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
   const weeklyXp = sumXpSince(db, userId, weekStart.toISOString());
   const monthlyXp = sumXpSince(db, userId, monthStart.toISOString());
@@ -233,7 +240,7 @@ export function freezeStreak(db: Database, userId: string): void {
   const d = new Date();
   d.setDate(d.getDate() + 1);
   updateUserStats(db, userId, {
-    streak_frozen_until: d.toISOString(),
+    streak_frozen_until: localDateKey(d),
     streak_protection_used: stats.streak_protection_used + 1,
   });
 }

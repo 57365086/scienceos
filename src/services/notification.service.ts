@@ -7,12 +7,11 @@ import {
 import { getStats } from './gamification.service.js';
 import { listDue } from './review.service.js';
 import { todayStats } from '../repos/learning.repo.js';
-import { parseJson } from '../lib/util.js';
+import { parseJson, localDateKey } from '../lib/util.js';
 import type { Notification } from '../models/types.js';
 
 function todayKey(): string {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  return localDateKey();
 }
 
 function nowHHMM(): string {
@@ -46,8 +45,8 @@ export function generateDueNotifications(db: Database, userId: string): Notifica
   const restDays = parseJson<string[]>(prefs.rest_days_json, []);
   const isRestDay = restDays.includes(today);
   const existingTypes = new Set(
-    listNotifications(db, userId, 50)
-      .filter((n) => n.created_at >= `${today}T00:00:00.000Z`)
+    listNotifications(db, userId, 100000)
+      .filter((n) => localDateKey(new Date(n.created_at)) === today)
       .map((n) => n.type)
   );
 
