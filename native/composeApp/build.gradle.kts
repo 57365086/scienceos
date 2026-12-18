@@ -119,7 +119,8 @@ val generatedWebAssetsDir = layout.buildDirectory.dir("generated/webAssets")
 val syncWebAssetsTask = tasks.register<Copy>("syncWebAssets") {
     if (webPublicOk) {
         from(webPublicDir)
-        into(generatedWebAssetsDir)
+        // 保持 APK 内路径为 assets/web/*，与 LocalHttpServer 的静态资源路径一致。
+        into(generatedWebAssetsDir.map { it.dir("web") })
     }
 }
 

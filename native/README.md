@@ -40,14 +40,17 @@ cd native
 Android SDK 已便携安装到 `~/.scienceos/tools/android-sdk`（platforms;android-34 + build-tools;34.0.0，
 许可证已接受）。Android 端实际包含两套入口：
 - `WebActivity`（Launcher）：启动本地 `LocalHttpServer`（仅绑定 `127.0.0.1`，随机端口）并加载打包在
-  `build/generated/webAssets/` 的 Web 前端（构建时由 `syncWebAssets` 从仓库根 `public/` 复制），数据全部落在本地 SQLite（`LocalDb`，版本 10）。
+  `assets/web/` 的 Web 前端（构建时由 `syncWebAssets` 从仓库根 `public/` 复制到
+  `build/generated/webAssets/web`），数据全部落在本地 SQLite（`LocalDb`，版本 10）。
+- `FocusNotifications`：番茄钟常驻通知（任务名 + 系统倒计时 + 计划时长/中断次数），暂停/中断/完成同步更新；
+  Android 13+ 首次启动自动请求 `POST_NOTIFICATIONS`，设置页提供「请求通知权限 / 系统通知设置」。
 - `LocalHttpServer` + 各 Store：离线实现课程/复习/专注/计划/科研/记忆卡片 SM-2/Markdown 笔记与双向链接/
   BibTeX 导出，以及联网的 OpenAlex DOI 元数据查询；未实现的外部依赖接口按原设计降级为空数组。
 - `MainActivity` / 共享 Compose UI 仍作为 Desktop(JVM) 与 Android 共用的实验性原生界面保留。
 
 同步 Web 资产：`gradle` 的 `merge*Assets` / lint 任务会通过 `syncWebAssets` 从仓库根目录 `public/` 复制到
-`composeApp/build/generated/webAssets/` 并声明为 assets 源集（`build.gradle.kts`），不在源码树中保留重复副本；
-在 `native/` 目录内单独构建时保证 `../public` 存在。
+`composeApp/build/generated/webAssets/web/` 并声明为 assets 源集（`build.gradle.kts`），保证 APK 内路径为
+`assets/web/*`；不在源码树中保留重复副本；在 `native/` 目录内单独构建时保证 `../public` 存在。
 
 ```bash
 # 构建（在纯 ASCII 路径 C:\ScienceOS\native，避免 AAPT2 非 ASCII 路径问题）

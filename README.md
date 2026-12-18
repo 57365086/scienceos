@@ -92,6 +92,7 @@ public/                    # 前端 SPA（index.html / styles.css / app.js）
   - **Markdown 笔记与双向链接**（参考 Obsidian / Logseq / Joplin / HedgeDoc）：`notes` + `note_links` 表（迁移 12），本地优先保存 Markdown，支持 `[[Wiki 链接]]` / `[[目标|别名]]` 大小写不敏感解析与反向链接，支持整库/单篇 Markdown 导出。API：`/api/notes`（GET/POST/PATCH/DELETE、`/export/markdown`、`/:id/markdown`）。
   - **文献元数据与 BibTeX 库导出**（参考 Zotero / OpenAlex）：`GET /api/research/openalex?doi=...` 按 DOI 获取公开元数据（标题/作者/年份/期刊/摘要/被引次数），`POST /api/research/projects/:id/papers/openalex` 一键导入文献；`GET /api/research/biblio` 导出全库 BibTeX（重复 citekey 自动去重），`GET /api/research/papers/:id/bibtex` 导出单篇。仅保存公开元数据，不下载论文全文。
   - **Android 本地同构**：Android 端 `LocalDb` 升到 v10，`LocalHttpServer` 实现上述全部 `/api/cards`、`/api/notes`、`/api/research/biblio|openalex|papers|records` 接口（OpenAlex 需要联网，其余离线可用）；Android WebView 导出改为可复制的导出面板，避免 Blob 下载受限。
+  - **Android 番茄钟通知**：`WebActivity` 启动时请求 Android 13+ `POST_NOTIFICATIONS` 权限（设置页可再次请求/打开系统通知设置），进行中的番茄任务以常驻通知显示任务名、剩余倒计时（系统 Chronometer）、计划时长与中断次数；暂停/中断/完成时同步更新，倒计时结束显示完成提醒。
 - **Phase 11 质量与发布**：用户数据全量导出 `/api/export`（PART 21）、端到端测试（含数据安全级联删除、
   错误恢复任务重跑、学习路径性能）、PART 23 验收清单见 [ACCEPTANCE.md](./ACCEPTANCE.md)。
 - REST API：`/api/health`、`/api/subjects`、`/api/dashboard`、`/api/courses`（增/查/PATCH/章节/知识点）、

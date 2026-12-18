@@ -1555,6 +1555,12 @@ async function refreshDependentSelects() {
 
 async function renderSettings() {
   const current = document.documentElement.getAttribute('data-theme') || 'dark';
+  const isAndroidApp = /ScienceOSAndroid|;\s*wv\)/i.test(navigator.userAgent);
+  let notifStatus = '';
+  if (isAndroidApp && window.ScienceOSNative) {
+    try { notifStatus = String(window.ScienceOSNative.notificationStatus() || ''); } catch { notifStatus = ''; }
+  }
+  const notifLabel = notifStatus === 'granted' ? '已开启' : notifStatus === 'denied' ? '未开启' : '未知';
   view.innerHTML = `
     <h1>设置</h1>
     <p class="section-sub">个性化与系统信息</p>
@@ -1565,6 +1571,15 @@ async function renderSettings() {
         <button class="btn ${current === 'light' ? 'primary' : ''}" data-action="theme" data-theme="light">浅色</button>
       </div>
     </div>
+    ${isAndroidApp ? `<div class="card" style="margin-top:16px">
+      <h3>番茄钟通知</h3>
+      <p class="muted">开启通知权限后，进行中的番茄钟会在系统通知栏显示任务与剩余时间；暂停、中断和完成时同步更新。</p>
+      <div class="kv"><b>通知权限</b> ${esc(notifLabel)}</div>
+      <div class="actions" style="justify-content:flex-start;margin-top:10px">
+        <button class="btn primary" data-action="request-notification">请求通知权限</button>
+        <button class="btn" data-action="open-notification-settings">系统通知设置</button>
+      </div>
+    </div>` : ''}
     <div class="card" style="margin-top:16px">
       <h3>关于 ScienceOS</h3>
       <div class="kv"><b>版本</b> 0.1.0（可运行 MVP）</div>
@@ -1746,6 +1761,26 @@ view.addEventListener('click', async (e) => {
       return;
     }
     try {
+      if (action === 'request-notification') {
+        const bridge = window.ScienceOSNative;
+        if (!bridge || typeof bridge.requestNotificationPermission !== 'function') {
+          toast('当前环境不支持原生通知', true);
+          return;
+        }
+        bridge.requestNotificationPermission();
+        toast('已请求通知权限，请在系统弹窗中允许');
+        setTimeout(() => { if (location.hash === '#/settings') render(); }, 900);
+        return;
+      }
+      if (action === 'open-notification-settings') {
+        const bridge = window.ScienceOSNative;
+        if (!bridge || typeof bridge.openNotificationSettings !== 'function') {
+          toast('当前环境不支持原生通知设置', true);
+          return;
+        }
+        bridge.openNotificationSettings();
+        return;
+      }
       if (action === 'analyze-course') {
         const job = await api('POST', `/imports/${id}/analyze`);
         location.hash = '#/analyze/' + job.id;

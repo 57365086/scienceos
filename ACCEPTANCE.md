@@ -31,6 +31,7 @@
 | 25 | 开源启发：记忆卡片间隔重复 | ✅ | Anki/Mochi 风格 SM-2：`/api/cards`（四档评级、ease factor、间隔/遗忘/历史、知识点生成）；不含题库/考试 |
 | 26 | 开源启发：本地 Markdown 笔记 | ✅ | Obsidian/Logseq/Joplin/HedgeDoc 风格：`[[Wiki 链接]]` + 反向链接 + 整库/单篇 Markdown 导出；Android 提供可复制导出面板 |
 | 27 | 开源启发：文献元数据与 BibTeX | ✅ | Zotero/OpenAlex 风格：按 DOI 查询/导入公开元数据、`/api/research/biblio` 全库 BibTeX（citekey 去重）；不下载全文 |
+| 28 | Android 通知权限与番茄钟通知 | ✅ | Android 13+ 请求 `POST_NOTIFICATIONS`；进行中的番茄任务显示常驻倒计时通知（暂停/中断/完成同步，倒计时结束提醒）；设置页可再次请求或打开系统通知设置 |
 
 ## 自动化测试（Phase 11 交付 + 增强）
 
